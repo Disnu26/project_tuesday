@@ -25,7 +25,7 @@ TUESDAY is a private, single-owner Windows assistant with local intelligence, a 
 - FR-02: Use quantized models by default. Support switching models without restarting the entire assistant.
 - FR-03: Execute common deterministic commands without LLM inference where safe and unambiguous.
 - FR-04: Expose live resource usage, model state, task status, and verified outputs to the animated desktop and authenticated mobile interface.
-- FR-05: Keep wake-word detection lightweight; activate speaker verification and speech recognition on demand. Synthesize a consistent female voice locally.
+- FR-05: Provide hands-free activation on an awake laptop and respond to voice commands only after verifying the enrolled owner. Verify every utterance, including follow-up commands. Synthesize a consistent female voice locally.
 - FR-06: Retrieve online knowledge from timestamped, attributed sources; do not automatically retrain or modify the LLM based on web content.
 - FR-07: Delegate authorized software tasks to Codex through a supported interface; preserve review and approval before applying code changes.
 - FR-08: Keep intraday NSE/BSE and Forex paper trading services independent of the assistant's model lifecycle. Quantitative models and risk checks run independently of the LLM. No live trading in this scope.
@@ -189,6 +189,13 @@ Example desktop event:
 
 Use a local authenticated API (FastAPI/WebSocket is a proposed option), with a bounded event queue and replay-safe IDs. Bind to loopback by default; mobile access uses authenticated encrypted transport, not a public inference endpoint. The dashboard should show actual telemetry and stage transitions; never fabricate progress or display private transcripts by default while locked or sharing the screen.
 
+### 2.7 Owner-only voice activation
+
+- Enroll the owner's voice from multiple samples in an authenticated Windows session. Process audio on-device, protect the enrollment profile with Windows credential-backed encryption, and let the owner revoke or replace it. Discard raw audio by default.
+- Keep wake-word detection lightweight. After activation, verify the speaker on the command audio and check for replay or synthetic speech before transcription, routing, spoken replies, or tool execution. A wake word alone grants no access. Reject unknown speakers, overlapping speech, low-confidence matches, and unavailable verification silently. Apply the same gate to any supported mobile voice input.
+- On an awake laptop, use the owner-verified wake phrase to activate TUESDAY. Support the display-off state where the Windows session remains awake and the microphone is available. Keep assistant responses and actions suspended while Windows is locked. Use Windows Hello for sign-in and unlocking.
+- Check the target laptop's Windows release and power states before making any device wake claim. Windows 11 version 24H2 and later have no native voice wake from sleep. Use normal hardware wake controls for sleep, hibernation, and shutdown. Verify assistant activation separately after Windows resumes and the owner signs in. [Microsoft Modern Standby wake sources](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/modern-standby-wake-sources) · [Windows sign-in options](https://support.microsoft.com/en-us/accounts-billing/security/sign-in-options-in-windows)
+
 ## 3. Security and update policy
 
 - Run inference and ordinary tools without administrator privileges. Separate privileged actions into narrowly scoped, explicitly approved handlers.
@@ -230,7 +237,7 @@ Adapt to the existing repository rather than duplicating established modules. St
 3. Implement telemetry sampler, admission policy, model registry and exclusive model lease. Test using mock sensors before actual hardware.
 4. Implement deterministic routing and validated LLM tool calling with dry-run and confirmation handling.
 5. Integrate context limits, unload policy, fallback and event stream. Connect dashboard status and privacy controls.
-6. Add CPU-first voice workers and optional on-demand vision; benchmark combined use.
+6. Add CPU-first voice workers with local owner enrollment, per-utterance verification, and hands-free activation while awake. Verify supported power states and Windows lock behavior, then benchmark combined use with optional on-demand vision.
 7. Integrate Codex delegation and online retrieval as separate authorized adapters. Preserve independent trading services and exercise workload priority.
 8. Run acceptance tests, write measured benchmark report, document recommended defaults and remaining blockers. Add optional 14B only if evidence supports it.
 
@@ -252,6 +259,8 @@ Record exact CPU SKU, driver, inference runtime/version, model checksum, quantiz
 | AC-10 | Failure handling | Simulate OOM, unavailable GPU, model crash and network loss; no false success; recover or enter safe mode |
 | AC-11 | Privacy | No raw secrets in ordinary logs; lock/private modes hide sensitive desktop content |
 | AC-12 | Updates | Unapproved executable/model changes cannot replace active configuration; rollback verified |
+| AC-13 | Owner-only voice | Enrolled owner can activate and converse in an awake, unlocked session. Test other speakers, an owner wake word followed by another speaker, overlapping speech, recordings, and synthetic samples. Record false accept and reject rates. In rejected trials, no transcript, spoken reply, or tool call is produced |
+| AC-14 | Laptop power and lock states | Record behavior for awake with display on and off, locked, sleep, hibernation, and shutdown on the target laptop. Voice commands cause no session unlock and produce no assistant response while locked |
 
 Measure peak and steady VRAM/RAM, CPU/GPU utilization, temperatures, first-token latency, generation throughput, cold load time, speech transcription latency, UI FPS, model switch time and paper-trading processing latency. Initial aspirational targets: warm first-token latency under 2 seconds, generation at least 15 tokens/sec, and UI active 30 FPS in the normal power profile. These are engineering targets, not guaranteed performance; revise transparently after measurement. No claims of measured performance until tests actually run on the target laptop.
 
