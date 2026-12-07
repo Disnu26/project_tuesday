@@ -1,0 +1,106 @@
+"""Loopback-only Ollama adapter and model selection."""
+
+import json
+from dataclasses import dataclass
+from http.client import HTTPException
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from .resources import ResourceSnapshot
+
+
+class InferenceError(RuntimeError):
+    """The provider could not safely complete an inference request."""
+
+
+@dataclass(frozen=True)
+class Model:
+    tag: str
+    vram_budget_mib: int
+
+
+# Initial admission estimates. Measure peak allocation before changing these budgets.
+MODELS = (Model("qwen3:8b-q4_K_M", 6400), Model("qwen3:4b-q4_K_M", 3600))
+
+
+def select_model(installed: set[str], resources: ResourceSnapshot) -> Model:
+    candidates = [model for model in MODELS if model.tag in installed]
+    if not candidates:
+        raise InferenceError("Neither supported local Qwen3 Q4 model is installed.")
+    for model in candidates:
+        if resources.admits(model.vram_budget_mib):
+            return model
+    raise InferenceError("Insufficient or unavailable RAM/VRAM for the installed models.")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Ollama:
+    def __init__(self):
+        self._client = build_opener(ProxyHandler({}), NoRedirect())
+
+    def _request(self, path: str, payload: dict | None = None, timeout: int = 5) -> dict:
+        request = Request(
+            "http://127.0.0.1:11434" + path,
+            data=None if payload is None else json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with self._client.open(request, timeout=timeout) as response:
+                body = response.read(2 * 1024 * 1024 + 1)
+            if len(body) > 2 * 1024 * 1024:
+                raise InferenceError("Ollama returned an oversized response.")
+            result = json.loads(body)
+        except HTTPError as error:
+            raise InferenceError(f"Ollama returned HTTP {error.code}.") from error
+        except (URLError, OSError, HTTPException) as error:
+            raise InferenceError("Ollama is unavailable or timed out on 127.0.0.1:11434.") from error
+        except ValueError as error:
+            raise InferenceError("Ollama returned invalid JSON.") from error
+        if not isinstance(result, dict):
+            raise InferenceError("Ollama returned an invalid response.")
+        return result
+
+    def _models(self, path: str) -> list[dict]:
+        models = self._request(path).get("models")
+        if not isinstance(models, list) or any(not isinstance(item, dict) for item in models):
+            raise InferenceError("Ollama returned an invalid model list.")
+        return models
+
+    def installed_models(self) -> set[str]:
+        return {
+            item["name"]
+            for item in self._models("/api/tags")
+            if isinstance(item.get("name"), str)
+            and isinstance(item.get("size"), int)
+            and item["size"] > 0
+            and not item.get("remote_host")
+            and not item.get("remote_model")
+        }
+
+    def require_idle(self) -> None:
+        if self._models("/api/ps"):
+            raise InferenceError("Ollama still has a model loaded. Wait for it to unload before retrying.")
+
+    def generate(self, model: Model, prompt: str) -> str:
+        result = self._request(
+            "/api/chat",
+            {
+                "model": model.tag,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+                "think": False,
+                "keep_alive": 0,
+                "options": {"num_ctx": 4096, "num_predict": 1024},
+            },
+            timeout=120,
+        )
+        message = result.get("message")
+        if result.get("done") is True and isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+        raise InferenceError("Ollama returned no completed text response.")
