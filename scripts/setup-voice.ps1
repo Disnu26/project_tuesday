@@ -8,6 +8,7 @@ $venvPython = Join-Path $venv 'Scripts\python.exe'
 $release = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
 $speaker = '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx'
 $whisper = 'sherpa-onnx-whisper-tiny.en.tar.bz2'
+$wake = 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2'
 
 function Get-VoiceAsset($Url, $Path, $Sha256) {
     if ((Test-Path -LiteralPath $Path) -and (Get-FileHash -LiteralPath $Path).Hash -eq $Sha256) {
@@ -36,5 +37,10 @@ $archive = Join-Path $cache $whisper
 Get-VoiceAsset "$release/asr-models/$whisper" $archive '2BD6CF965C8BB3E068EF9FA2191387EE63A9DFA2A4E37582A8109641C20005DD'
 tar.exe -xf $archive -C $cache
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Whisper model.' }
+
+$wakeArchive = Join-Path $cache $wake
+Get-VoiceAsset "$release/kws-models/$wake" $wakeArchive 'F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A'
+tar.exe -xf $wakeArchive -C $cache
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the wake-word model.' }
 
 Write-Host 'Voice dependencies and local models are ready.'

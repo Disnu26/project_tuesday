@@ -19,6 +19,14 @@ MATCH = 0.55
 CHALLENGE_LENGTH = 6
 
 
+def new_challenge() -> str:
+    return "".join(secrets.choice("0123456789") for _ in range(CHALLENGE_LENGTH))
+
+
+def matches_owner(models, enrolled, audio) -> bool:
+    return np.median(enrolled @ models.embed(audio)) >= MATCH
+
+
 def challenge_prompt(transcript: str, challenge: str) -> str:
     """Extract the question only when the transcript starts with the challenge."""
     prefix = ""
@@ -60,24 +68,27 @@ def listen(generate, device: int | None = None) -> None:
         raise RuntimeError("No owner voice profile. Run voice-enroll first.")
     models = Models(CACHE, transcribe=True)
     enrolled = load_profile(path, models.speaker.dim)
-    challenge = "".join(secrets.choice("0123456789") for _ in range(CHALLENGE_LENGTH))
+    challenge = new_challenge()
     input(f"Press Enter and wait for 'Speak now'. Read the digits, then ask your question:\n{' '.join(challenge)}\n")
     try:
         audio = capture(9, device)
-        halves = np.array_split(audio, 2)
-        for section in (audio, *halves):
-            if np.median(enrolled @ models.embed(section)) < MATCH:
-                return
-        if not desktop_unlocked():
-            return
-        prompt = challenge_prompt(models.transcribe(audio), challenge)
-        if not prompt or not desktop_unlocked():
-            return
-        reply = generate(prompt)
-        if desktop_unlocked():
-            speak(reply)
+        respond(audio, challenge, models, enrolled, generate, speak, desktop_unlocked)
     except RejectedVoice:
         return
+
+
+def respond(audio, challenge, models, enrolled, generate, say, allowed) -> None:
+    for section in (audio, *np.array_split(audio, 2)):
+        if not matches_owner(models, enrolled, section):
+            return
+    if not allowed():
+        return
+    prompt = challenge_prompt(models.transcribe(audio), challenge)
+    if not prompt or not allowed():
+        return
+    reply = generate(prompt)
+    if allowed():
+        say(reply)
 
 
 def run(command: str, generate, device: int | None = None) -> None:
@@ -94,6 +105,10 @@ def run(command: str, generate, device: int | None = None) -> None:
         elif command == "voice-forget":
             profile_path().unlink(missing_ok=True)
             print("Owner voice profile removed.")
+        elif command == "voice-wake":
+            from .wake import run_wake
+
+            run_wake(generate, device)
         else:
             listen(generate, device)
     except RejectedVoice as error:

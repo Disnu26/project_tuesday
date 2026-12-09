@@ -43,6 +43,9 @@ The speaker gate checks the full sample and both halves before transcription. Th
 | `tuesday/voice/profile.py` | Windows-user-encrypted enrollment storage |
 | `tuesday/voice/session.py` | Enrollment, speaker checks, and one-time code validation |
 | `tuesday/voice/windows.py` | Desktop state checks and local speech output |
+| `tuesday/voice/wake.py` | Opt-in CPU keyword detection, mute and lock handling, and hands-free turn control |
+
+`voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A matching keyword supplies up to two seconds of in-memory audio to the speaker verifier. Only a verified wake voice receives a fresh spoken challenge. The wake stream closes before Tuesday speaks, and the subsequent command uses the existing speaker and code checks. Whisper loads on the first verified turn that reaches transcription. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
 
 ## Planned service boundaries
 
@@ -79,4 +82,4 @@ flowchart LR
 
 Voice requests pass owner verification before transcription, replies, or actions. During a locked session the voice path stays silent. Windows Hello handles unlocking. Typed tools require a separate policy decision, so model output has no direct execution path. Voice, GPU inference, and desktop workloads can throttle independently of the paper trading risk service.
 
-Further work includes measuring the 8B candidate, field-testing owner verification, and adding hands-free activation, dedicated replay and synthetic-voice detection, desktop and mobile interfaces, and paper trading.
+Further work includes measuring the 8B candidate, field-testing hands-free activation and owner verification, and adding dedicated replay and synthetic-voice detection, desktop and mobile interfaces, and paper trading.

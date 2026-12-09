@@ -41,22 +41,22 @@ def desktop_unlocked() -> bool:
         user.CloseDesktop(desktop)
 
 
-def speak(text: str) -> None:
+def speak(text: str, *, allowed=desktop_unlocked) -> None:
     from win32com.client import Dispatch
 
-    if not desktop_unlocked():
+    if not allowed():
         return
     voice = Dispatch("SAPI.SpVoice")
     female_voices = voice.GetVoices("Gender=Female")
     if not female_voices.Count:
         raise RuntimeError("Install a female Windows desktop speech voice to hear replies.")
     voice.Voice = female_voices.Item(0)
-    if not desktop_unlocked():
+    if not allowed():
         return
     # Async + plain text. Keep checking the desktop during the reply.
     voice.Speak(text[:2000], 17)
     while not voice.WaitUntilDone(100):
-        if not desktop_unlocked():
+        if not allowed():
             voice.Speak("", 3)
             voice.WaitUntilDone(1000)
             return

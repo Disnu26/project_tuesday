@@ -19,6 +19,7 @@ def main() -> int:
         ("voice-check", "Check microphone levels before enrolling"),
         ("voice-enroll", "Enroll or replace your local voice profile"),
         ("voice-ask", "Speak one verified question to Tuesday"),
+        ("voice-wake", "Listen for Hey Tuesday until stopped"),
     )
     for command, help_text in voice_commands:
         voice = commands.add_parser(command, help=help_text)

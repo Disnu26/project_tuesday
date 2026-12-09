@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from tuesday.voice import session
+from tuesday.voice import session, wake
 from tuesday.voice.audio import RATE, RejectedVoice, trim_recording
 
 
@@ -28,6 +28,39 @@ class RecordingTests(unittest.TestCase):
         recording = np.concatenate((np.full(RATE // 5, 0.02), np.zeros(RATE)))
         with self.assertRaisesRegex(RejectedVoice, "only 0.2s"):
             trim_recording(recording, np.zeros(RATE * 2 // 5), 1.0)
+
+
+class WakeTests(unittest.TestCase):
+    def test_mute_can_be_toggled_without_enabling_a_locked_desktop(self):
+        profile = Mock()
+        profile.is_file.return_value = True
+        controls = wake.ListenerControls(profile)
+        with (
+            patch.object(wake.sys.stdin, "isatty", return_value=True),
+            patch.object(wake.msvcrt, "kbhit", side_effect=[True, False, True, False]),
+            patch.object(wake.msvcrt, "getwch", return_value="m"),
+            patch.object(wake, "desktop_unlocked", return_value=False),
+            patch("builtins.print"),
+        ):
+            self.assertFalse(controls.allowed())
+            self.assertTrue(controls.muted)
+            self.assertFalse(controls.allowed())
+            self.assertFalse(controls.muted)
+            self.assertIn("locked", controls.status)
+
+    def test_lock_while_reading_discards_audio_and_closes_microphone(self):
+        detector = wake.WakeDetector.__new__(wake.WakeDetector)
+        detector.spotter = Mock()
+        detector.detect = Mock()
+        controls = Mock()
+        controls.allowed.side_effect = [True, False]
+        with patch.object(wake.sounddevice, "InputStream") as stream:
+            stream.return_value.__enter__.return_value.read.return_value = (
+                np.zeros((wake.BLOCK_SIZE, 1), dtype=np.float32), False,
+            )
+            self.assertIsNone(detector.wait(1, controls))
+        detector.detect.assert_not_called()
+        stream.return_value.__exit__.assert_called_once()
 
 
 class VoiceGateTests(unittest.TestCase):

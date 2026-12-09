@@ -51,7 +51,19 @@ For enrollment and questions, press Enter and wait for **Speak now**. Read the f
 
 If enrollment rejects a sample, run `.\.venv\Scripts\python.exe -m tuesday voice-check` to check the capture and get a specific error. Use `.\.venv\Scripts\python.exe -m sounddevice` to list inputs and pass `--device INDEX` to the voice commands to select one. Use the same device for enrollment and questions.
 
-This preview uses English and a single push-to-talk turn. Speaker matching and the changing code help reject other voices and fixed recordings. Accuracy on your microphone, mixed-speaker rejection, and resistance to synthetic voices need testing. Hands-free wake is a later phase.
+This preview uses English. Speaker matching and the changing code help reject other voices and fixed recordings. Mixed-speaker rejection and resistance to synthetic voices need testing.
+
+### Hands-free wake preview
+
+Keep the local Ollama server running. After enrolling, start the listener from any PowerShell window in the project directory.
+
+```powershell
+.\.venv\Scripts\python.exe -m tuesday voice-wake
+```
+
+Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. Once the wake voice matches your enrollment, Tuesday reads a fresh code. After the tone, repeat the digits and ask your question. Tuesday verifies this recording separately before sending it to the model and returns to wake listening after the turn.
+
+Press **M** in the listener window to mute or resume the microphone, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Start the listener with the same `--device` option you used for enrollment, if any. On a checkout missing the wake model, rerun `scripts/setup-voice.ps1`.
 
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)
