@@ -14,25 +14,29 @@ import sounddevice
 from ..core.inference import InferenceError
 from .audio import RATE, Models, RejectedVoice, capture
 from .profile import SAMPLE_COUNT, load_voice_profile, profile_path, save_profile
-from .session import CACHE, DIGITS, matches_owner, new_challenge, respond
+from .session import CACHE, DIGITS, MATCH, matches_owner, new_challenge, respond, speaker_similarity
 from .windows import desktop_unlocked, speak
 
 WAKE_MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 CHECK_INTERVAL = 0.1
 BLOCK_SIZE = int(RATE * CHECK_INTERVAL)
+WAKE_THRESHOLD = 0.18
 DIGIT_WORDS = {digit: word for word, digit in DIGITS.items()}
 
 
 class ListenerControls:
-    def __init__(self, profile: Path):
+    def __init__(self, profile: Path, trace=None):
         self.profile = profile
+        self.trace = trace
         self.muted = False
         self.status = None
 
-    def show(self, status: str) -> None:
+    def show(self, status: str, event: str | None = None) -> None:
         if status != self.status:
             print(status, flush=True)
             self.status = status
+            if event is not None and self.trace is not None:
+                self.trace(event)
 
     def allowed(self) -> bool:
         if sys.stdin.isatty():
@@ -40,12 +44,12 @@ class ListenerControls:
                 if msvcrt.getwch().casefold() == "m":
                     self.muted = not self.muted
         if self.muted:
-            self.show("Microphone muted. Press M to resume.")
+            self.show("Microphone muted. Press M to resume.", "listener_muted")
             return False
         if not self.profile.is_file():
             raise RuntimeError("No owner voice profile. Run voice-enroll first.")
         if not desktop_unlocked():
-            self.show("Paused while Windows is locked.")
+            self.show("Paused while Windows is locked.", "windows_locked")
             return False
         return True
 
@@ -63,27 +67,49 @@ class WakeDetector:
         self.spotter = sherpa_onnx.KeywordSpotter(
             str(tokens), str(encoder), str(decoder), str(joiner),
             str(Path(__file__).with_name("wake-keywords.txt")),
-            num_threads=1, keywords_threshold=0.18, num_trailing_blanks=2,
+            num_threads=1, keywords_threshold=WAKE_THRESHOLD, num_trailing_blanks=2,
         )
 
-    def wait(self, device: int | None, controls: ListenerControls) -> np.ndarray | None:
+    def wait(self, device: int | None, controls: ListenerControls, trace=None) -> np.ndarray | None:
         stream = self.spotter.create_stream()
         recent = deque(maxlen=20)
+        blocks = dropped_blocks = invalid_blocks = 0
+        peak = max_rms = 0.0
         with sounddevice.InputStream(
             device=device, samplerate=RATE, channels=1, dtype="float32"
         ) as microphone:
             controls.show('Listening for "Hey Tuesday". M mutes. Ctrl+C stops.')
+            if trace is not None:
+                trace("wake_input_open", device_index=int(microphone.device), sample_rate=RATE)
             while controls.allowed():
                 block, dropped = microphone.read(BLOCK_SIZE)
                 if not controls.allowed():
                     return None
-                if dropped or not np.isfinite(block).all():
+                valid = np.isfinite(block).all()
+                if trace is not None:
+                    blocks += 1
+                    dropped_blocks += int(dropped)
+                    invalid_blocks += int(not valid)
+                    if valid:
+                        peak = max(peak, float(np.max(np.abs(block))))
+                        max_rms = max(max_rms, float(np.sqrt(np.mean(block ** 2))))
+                    if blocks == 20:
+                        trace(
+                            "wake_input_signal", window_s=2, peak=round(peak, 5),
+                            max_rms=round(max_rms, 5), dropped_blocks=dropped_blocks,
+                            invalid_blocks=invalid_blocks,
+                        )
+                        blocks = dropped_blocks = invalid_blocks = 0
+                        peak = max_rms = 0.0
+                if dropped or not valid:
                     stream = self.spotter.create_stream()
                     recent.clear()
                     continue
                 audio = block[:, 0].copy()
                 recent.append(audio)
                 if self.detect(stream, audio):
+                    if trace is not None:
+                        trace("wake_phrase_detected", buffered_s=round(len(recent) * CHECK_INTERVAL, 2))
                     return np.concatenate(recent)
         return None
 
@@ -129,21 +155,24 @@ def refine_wake(device: int | None) -> None:
     print("Personalized wake samples saved. Your voice enrollment is still active.")
 
 
-def run_wake(generate, device: int | None) -> None:
+def run_wake(generate, device: int | None, trace=None) -> None:
     path = profile_path()
     if not path.is_file():
         raise RuntimeError("No owner voice profile. Run voice-enroll first.")
     detector = WakeDetector(CACHE)
     models = Models(CACHE)
-    controls = ListenerControls(path)
+    controls = ListenerControls(path, trace)
+    if trace is not None:
+        trace("models_ready", wake_threshold=WAKE_THRESHOLD, speaker_threshold=MATCH)
 
     while True:
         if not controls.allowed():
             time.sleep(CHECK_INTERVAL)
             continue
-        wake_audio = detector.wait(device, controls)
+        wake_audio = detector.wait(device, controls, trace)
         if wake_audio is None or not controls.allowed():
             continue
+        stage = "wake_speaker"
         try:
             profile_version = path.stat().st_mtime_ns
             enrolled, wake_samples = load_voice_profile(path, models.speaker.dim)
@@ -155,21 +184,40 @@ def run_wake(generate, device: int | None) -> None:
                 speak(text, allowed=turn_allowed)
 
             embedding = models.embed(wake_audio)
-            owner_matches = matches_owner(enrolled, embedding) or (
-                wake_samples is not None and matches_owner(wake_samples, embedding)
+            general_score = speaker_similarity(enrolled, embedding)
+            wake_score = (
+                speaker_similarity(wake_samples, embedding) if wake_samples is not None else None
             )
+            owner_matches = general_score >= MATCH or (wake_score is not None and wake_score >= MATCH)
+            if trace is not None:
+                trace(
+                    "wake_speaker_check", passed=owner_matches, general_score=round(general_score, 3),
+                    personalized_score=None if wake_score is None else round(wake_score, 3),
+                )
             if not owner_matches or not turn_allowed():
                 continue
             challenge = new_challenge()
             controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
             spoken_code = ", ".join(DIGIT_WORDS[digit] for digit in challenge)
+            if trace is not None:
+                trace("challenge_started")
             say(f"After the tone, say {spoken_code}. Then ask your question.")
+            stage = "command_capture"
+            if trace is not None:
+                trace("command_capture_started")
             audio = capture(
                 12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120),
                 end_on_silence=True,
             )
-            respond(audio, challenge, models, enrolled, generate, say, turn_allowed)
-        except RejectedVoice:
+            if trace is not None:
+                trace("command_capture_finished", audio_s=round(len(audio) / RATE, 3))
+            stage = "command_verification"
+            respond(audio, challenge, models, enrolled, generate, say, turn_allowed, trace)
+        except RejectedVoice as error:
+            if trace is not None:
+                trace("turn_rejected", stage=stage, reason=error.reason)
             continue
         except InferenceError as error:
+            if trace is not None:
+                trace("inference_failed")
             print(f"Tuesday: {error}", file=sys.stderr, flush=True)

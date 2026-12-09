@@ -1,10 +1,14 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 
 from tuesday.voice import session, wake
 from tuesday.voice.audio import RATE, RejectedVoice, _read, trim_recording
+from tuesday.voice.diagnostics import voice_log
 
 
 class RecordingTests(unittest.TestCase):
@@ -48,6 +52,26 @@ class RecordingTests(unittest.TestCase):
 
 
 class WakeTests(unittest.TestCase):
+    def test_diagnostics_reports_input_levels_and_wake_detection(self):
+        detector = wake.WakeDetector.__new__(wake.WakeDetector)
+        detector.spotter = Mock()
+        detector.detect = Mock(side_effect=[False] * 19 + [True])
+        controls = Mock()
+        controls.allowed.return_value = True
+        trace = Mock()
+        with patch.object(wake.sounddevice, "InputStream") as stream:
+            microphone = stream.return_value.__enter__.return_value
+            microphone.device = 5
+            microphone.read.return_value = (
+                np.full((wake.BLOCK_SIZE, 1), 0.04, dtype=np.float32), False,
+            )
+            self.assertIsNotNone(detector.wait(None, controls, trace))
+        self.assertEqual(
+            [call.args[0] for call in trace.call_args_list],
+            ["wake_input_open", "wake_input_signal", "wake_phrase_detected"],
+        )
+        self.assertEqual(trace.call_args_list[1].kwargs["max_rms"], 0.04)
+
     def test_refinement_retries_unusable_audio_and_preserves_accepted_samples(self):
         enrolled = np.array([[1, 0]] * 3)
         path = Mock()
@@ -111,6 +135,24 @@ class WakeTests(unittest.TestCase):
 
 
 class VoiceGateTests(unittest.TestCase):
+    def test_shareable_log_excludes_challenge_transcript_and_answer(self):
+        with tempfile.TemporaryDirectory() as directory, patch("builtins.print"):
+            with voice_log(Path(directory)) as trace:
+                model = Mock()
+                model.embed.return_value = np.array([1, 0])
+                model.transcribe.return_value = "924578 private question"
+                session.respond(
+                    np.zeros(32000), "924578", model, np.array([[1, 0]] * 3),
+                    lambda _: "private answer", Mock(), lambda: True, trace,
+                )
+            log = next(Path(directory).glob("voice-wake-*.jsonl")).read_text(encoding="utf-8")
+        self.assertNotIn("924578", log)
+        self.assertNotIn("private", log)
+        events = [json.loads(line)["event"] for line in log.splitlines()]
+        self.assertIn("transcription_finished", events)
+        self.assertIn("reply_finished", events)
+        self.assertEqual(events[-1], "session_stopped")
+
     def test_spoken_reply_removes_formatting_and_repeated_filler(self):
         text = "**Quick answer**\n1. VRAM stores [graphics data](https://example.com). Number number number one."
         self.assertEqual(

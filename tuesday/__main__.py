@@ -26,6 +26,8 @@ def main() -> int:
     for command, help_text in voice_commands:
         voice = commands.add_parser(command, help=help_text)
         voice.add_argument("--device", type=int, help="Input device index from python -m sounddevice")
+        if command == "voice-wake":
+            voice.add_argument("--diagnostics", action="store_true", help="Save a shareable wake log to logs/")
     commands.add_parser("voice-forget", help="Delete your local voice profile")
     args = parser.parse_args()
 
@@ -42,7 +44,10 @@ def main() -> int:
         else:
             from .voice.session import run
 
-            run(args.command, partial(ask_local, spoken=True), getattr(args, "device", None))
+            run(
+                args.command, partial(ask_local, spoken=True), getattr(args, "device", None),
+                diagnostics=getattr(args, "diagnostics", False),
+            )
     except ModuleNotFoundError as error:
         print(f"Tuesday: Voice dependencies are missing ({error.name}). Run scripts/setup-voice.ps1.", file=sys.stderr)
         return 1

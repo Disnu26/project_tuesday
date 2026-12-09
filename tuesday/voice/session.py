@@ -24,7 +24,11 @@ def new_challenge() -> str:
 
 
 def matches_owner(enrolled, embedding) -> bool:
-    return np.median(enrolled @ embedding) >= MATCH
+    return speaker_similarity(enrolled, embedding) >= MATCH
+
+
+def speaker_similarity(enrolled, embedding) -> float:
+    return float(np.median(enrolled @ embedding))
 
 
 def spoken_reply(text: str) -> str:
@@ -98,21 +102,39 @@ def listen(generate, device: int | None = None) -> None:
         return
 
 
-def respond(audio, challenge, models, enrolled, generate, say, allowed) -> None:
-    for section in (audio, *np.array_split(audio, 2)):
-        if not matches_owner(enrolled, models.embed(section)):
+def respond(audio, challenge, models, enrolled, generate, say, allowed, trace=None) -> None:
+    sections = (audio, *np.array_split(audio, 2))
+    for label, section in zip(("full", "first_half", "second_half"), sections):
+        score = speaker_similarity(enrolled, models.embed(section))
+        passed = score >= MATCH
+        if trace is not None:
+            trace("command_speaker_check", section=label, passed=passed, score=round(score, 3))
+        if not passed:
             return
     if not allowed():
         return
-    prompt = challenge_prompt(models.transcribe(audio), challenge)
+    if trace is not None:
+        trace("transcription_started")
+    transcript = models.transcribe(audio)
+    prompt = challenge_prompt(transcript, challenge)
+    if trace is not None:
+        trace("transcription_finished", speech_found=bool(transcript), challenge_and_question_passed=bool(prompt))
     if not prompt or not allowed():
         return
+    if trace is not None:
+        trace("inference_started")
     reply = generate(prompt)
+    if trace is not None:
+        trace("inference_finished")
     if allowed():
+        if trace is not None:
+            trace("reply_started")
         say(spoken_reply(reply))
+        if trace is not None:
+            trace("reply_finished")
 
 
-def run(command: str, generate, device: int | None = None) -> None:
+def run(command: str, generate, device: int | None = None, *, diagnostics=False) -> None:
     if not desktop_unlocked():
         return
     try:
@@ -131,6 +153,11 @@ def run(command: str, generate, device: int | None = None) -> None:
 
             if command == "voice-refine":
                 refine_wake(device)
+            elif diagnostics:
+                from .diagnostics import voice_log
+
+                with voice_log(CACHE.parents[2] / "logs") as trace:
+                    run_wake(generate, device, trace)
             else:
                 run_wake(generate, device)
         else:
