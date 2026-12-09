@@ -14,6 +14,7 @@ import sherpa_onnx
 import sounddevice
 
 from ..core.inference import InferenceError
+from ..core.resources import session_lease
 from .audio import RATE, Models, RejectedVoice, capture
 from .profile import SAMPLE_COUNT, load_voice_profile, profile_path, save_profile
 from .session import (
@@ -84,6 +85,8 @@ class WakePhraseRecognizer:
 
 
 class ListenerControls:
+    stopped = False
+
     def __init__(self, profile: Path | None, trace=None):
         self.profile = profile
         self.trace = trace
@@ -98,7 +101,7 @@ class ListenerControls:
                 self.trace(event)
 
     def allowed(self) -> bool:
-        if sys.stdin.isatty():
+        if sys.stdin is not None and sys.stdin.isatty():
             while msvcrt.kbhit():
                 if msvcrt.getwch().casefold() == "m":
                     self.muted = not self.muted
@@ -251,19 +254,30 @@ def verify_wake(candidate, models, enrolled, wake_samples, allowed, recognize, t
     return passed and allowed()
 
 
-def run_wake(generate, device: int | None, trace=None, *, owner_only: bool = False) -> None:
+def run_wake(
+    generate, device: int | None, trace=None, *,
+    owner_only: bool = False, controls=None, on_wake=None,
+) -> None:
+    with session_lease("ProjectTuesdayWakeListener") as acquired:
+        if not acquired:
+            raise RuntimeError("Tuesday's microphone listener is already running.")
+        _run_wake(generate, device, trace, owner_only=owner_only, controls=controls, on_wake=on_wake)
+
+
+def _run_wake(generate, device, trace, *, owner_only, controls, on_wake) -> None:
     path = profile_path() if owner_only else None
     if path is not None and not path.is_file():
         raise RuntimeError("No owner voice profile. Run voice-enroll first.")
     detector = WakeDetector(CACHE)
     backup = WakePhraseRecognizer(CACHE)
     models = Models(CACHE, transcribe=not owner_only, speaker_verification=owner_only)
-    controls = ListenerControls(path, trace)
+    if controls is None:
+        controls = ListenerControls(path, trace)
     if trace is not None:
         trace("models_ready", wake_threshold=WAKE_THRESHOLD, backup_model=BACKUP_MODEL, owner_only=owner_only,
               speaker_threshold=MATCH if owner_only else None)
 
-    while True:
+    while not controls.stopped:
         if not controls.allowed():
             time.sleep(CHECK_INTERVAL)
             continue
@@ -284,6 +298,9 @@ def run_wake(generate, device: int | None, trace=None, *, owner_only: bool = Fal
                 speak(text, allowed=turn_allowed)
 
             if not verify_wake(candidate, models, enrolled, wake_samples, turn_allowed, backup.recognize, trace):
+                continue
+            if on_wake is not None:
+                on_wake(models)
                 continue
             challenge = None
             if owner_only:

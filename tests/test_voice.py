@@ -6,9 +6,39 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from tuesday.voice import session, wake
+from tuesday.voice import conversation, session, wake
 from tuesday.voice.audio import RATE, RejectedVoice, _read, trim_recording
 from tuesday.voice.diagnostics import voice_log
+
+
+class ConversationTests(unittest.TestCase):
+    def test_follow_up_has_context_and_stop_phrase_skips_inference(self):
+        models = Mock()
+        models.transcribe.side_effect = ["Remember the word sapphire.", "What was the word?", "Stop listening."]
+        generate = Mock(side_effect=["I will remember sapphire.", "Sapphire."])
+        with patch.object(conversation, "capture") as capture, patch.object(conversation, "speak") as speak:
+            conversation.run_conversation(models, 5, generate, lambda: True, Mock())
+
+        self.assertEqual([call.args[0] for call in capture.call_args_list], [12, 30, 30])
+        self.assertEqual(generate.call_count, 2)
+        generate.assert_any_call("Remember the word sapphire.", ())
+        generate.assert_any_call("What was the word?", (("Remember the word sapphire.", "I will remember sapphire."),))
+        self.assertEqual([call.args[0] for call in speak.call_args_list], ["I will remember sapphire.", "Sapphire."])
+
+    def test_no_follow_up_ends_the_session_and_next_wake_starts_fresh(self):
+        models = Mock()
+        models.transcribe.side_effect = ["First question", "Another question"]
+        generate = Mock(return_value="Short answer.")
+        with (
+            patch.object(conversation, "capture", side_effect=[
+                np.zeros(RATE), RejectedVoice(reason="no_clear_speech"),
+                np.zeros(RATE), RejectedVoice(reason="no_clear_speech"),
+            ]),
+            patch.object(conversation, "speak"),
+        ):
+            conversation.run_conversation(models, None, generate, lambda: True, Mock())
+            conversation.run_conversation(models, None, generate, lambda: True, Mock())
+        self.assertEqual([call.args[1] for call in generate.call_args_list], [(), ()])
 
 
 class RecordingTests(unittest.TestCase):

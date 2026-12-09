@@ -1,6 +1,7 @@
 """Loopback-only Ollama adapter and model selection."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
@@ -90,10 +91,21 @@ class Ollama:
         if self._models("/api/ps"):
             raise InferenceError("Ollama still has a model loaded. Wait for it to unload before retrying.")
 
-    def generate(self, model: Model, prompt: str, *, spoken: bool = False) -> str:
+    def available(self) -> bool:
+        try:
+            return isinstance(self._request("/api/version", timeout=1).get("version"), str)
+        except InferenceError:
+            return False
+
+    def generate(
+        self, model: Model, prompt: str, *, spoken: bool = False,
+        history: Sequence[tuple[str, str]] = (),
+    ) -> str:
         messages = []
         if spoken:
             messages.append({"role": "system", "content": SPOKEN_INSTRUCTIONS})
+        for question, reply in history:
+            messages.extend(({"role": "user", "content": question}, {"role": "assistant", "content": reply}))
         messages.append({"role": "user", "content": prompt})
         result = self._request(
             "/api/chat",
@@ -115,7 +127,7 @@ class Ollama:
         raise InferenceError("Ollama returned no completed text response.")
 
 
-def ask_local(prompt: str, report_model=None, *, spoken: bool = False) -> str:
+def ask_local(prompt: str, report_model=None, *, spoken: bool = False, history=()) -> str:
     if not prompt.strip() or len(prompt.encode("utf-8")) > 8000:
         raise InferenceError("Provide a nonempty prompt of at most 8000 UTF-8 bytes.")
     with inference_lease() as acquired:
@@ -126,4 +138,4 @@ def ask_local(prompt: str, report_model=None, *, spoken: bool = False) -> str:
         model = select_model(provider.installed_models(), snapshot())
         if report_model is not None:
             report_model(model.tag)
-        return provider.generate(model, prompt, spoken=spoken)
+        return provider.generate(model, prompt, spoken=spoken, history=history)

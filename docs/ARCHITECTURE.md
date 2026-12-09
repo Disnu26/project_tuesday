@@ -47,6 +47,12 @@ In owner-only mode, the speaker gate checks the full sample and both halves befo
 
 `voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A local Vosk model checks short utterances against a wake-only vocabulary as a backup. Whisper transcribes the question after the tone. In owner-only mode, the backup checks the speaker before phrase recognition, and a verified wake voice receives a fresh code before the tone. Optional `voice-refine` adds encrypted wake-specific embeddings. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) · [Vosk models](https://alphacephei.com/vosk/models)
 
+## Windows tray and conversation
+
+The tray window runs in the current Windows user session. The voice worker shares the console wake detector and microphone lease. It reuses local Ollama or starts the portable runtime on loopback when needed. It terminates only a server it started.
+
+One accepted wake opens a conversation. Each reply reopens the microphone for a follow-up, with four recent question-and-reply pairs passed to local Ollama. The in-memory history expires when the listener times out, the user ends the conversation, or Windows locks. Muting and quitting stop capture and suppress pending spoken replies. The Windows Startup shortcut launches the tray in the user's session at sign-in.
+
 ## Planned service boundaries
 
 ```mermaid

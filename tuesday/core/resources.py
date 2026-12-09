@@ -63,14 +63,14 @@ def snapshot() -> ResourceSnapshot:
 
 
 @contextmanager
-def inference_lease():
-    """Serialize Tuesday CLI generations across processes in this Windows session."""
+def session_lease(name: str):
+    """Hold a named lease within this Windows session."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.CreateMutexW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     ctypes.set_last_error(0)
-    handle = kernel.CreateMutexW(None, False, r"Local\ProjectTuesdayInference")
+    handle = kernel.CreateMutexW(None, False, "Local\\" + name)
     error = ctypes.get_last_error()
     if not handle:
         raise ctypes.WinError(error)
@@ -79,3 +79,7 @@ def inference_lease():
         yield error != 183  # ERROR_ALREADY_EXISTS
     finally:
         kernel.CloseHandle(handle)
+
+
+def inference_lease():
+    return session_lease("ProjectTuesdayInference")

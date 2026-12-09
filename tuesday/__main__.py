@@ -14,6 +14,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="tuesday")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="Show available RAM and NVIDIA VRAM")
+    tray = commands.add_parser("tray", help="Run Tuesday in the Windows notification area")
+    tray.add_argument("--device", type=int, help="Input device index from python -m sounddevice")
     ask = commands.add_parser("ask", help="Send one text prompt to local Ollama")
     ask.add_argument("prompt")
     voice_commands = (
@@ -43,6 +45,10 @@ def main() -> int:
             if not args.prompt.strip() or len(args.prompt.encode("utf-8")) > 8000:
                 ask.error("provide a nonempty prompt of at most 8000 UTF-8 bytes")
             print(ask_local(args.prompt, lambda tag: print(f"Using {tag}", file=sys.stderr)))
+        elif args.command == "tray":
+            from .desktop.tray import run_tray
+
+            run_tray(args.device)
         else:
             from .voice.session import run
 

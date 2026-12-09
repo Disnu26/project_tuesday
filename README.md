@@ -39,6 +39,16 @@ py -3.10 -m tuesday ask "Explain what VRAM is in two sentences."
 
 ## Voice preview
 
+### Run Tuesday in the Windows tray
+
+On a new checkout, run `.\scripts\setup-voice.ps1` before starting the tray app. Run `.\scripts\start-tuesday.ps1 -InstallStartup` to launch Tuesday now and start it at future Windows sign-ins. The tray icon is a **T** next to the clock, sometimes under the **^** overflow menu. Hover to see the current state. Right-click to mute the microphone, end the current conversation, or quit.
+
+Say **Hey Tuesday** once and ask a question after the tone. After each reply, the next tone opens a follow-up window for about 30 seconds. Say **Stop listening** to end the conversation, or let the window expire. Tuesday discards the conversation when it ends. It pauses when Windows locks and resumes after you unlock.
+
+Run `.\scripts\start-tuesday.ps1` for a one-time launch, or `.\scripts\start-tuesday.ps1 -RemoveStartup` to remove the sign-in shortcut. Quit from the tray to stop the current session. The tray reuses an existing local Ollama instance or starts the portable copy on loopback. Startup errors appear in `logs/tray.log`.
+
+### Console voice
+
 Start Ollama and open PowerShell in the project directory. On a new checkout, run .\scripts\setup-voice.ps1 to install the voice dependencies and local models.
 
 ```powershell
