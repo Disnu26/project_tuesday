@@ -13,7 +13,7 @@ SPEAKER_MODEL = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 WHISPER = "sherpa-onnx-whisper-tiny.en"
 FRAME_SAMPLES = RATE // 50
 FRAMES_PER_SECOND = RATE // FRAME_SAMPLES
-END_SILENCE_BLOCKS = 14  # 1.4 seconds at 100 ms per block
+END_SILENCE_BLOCKS = 11  # 1.1 seconds at 100 ms per block
 
 
 class RejectedVoice(Exception):

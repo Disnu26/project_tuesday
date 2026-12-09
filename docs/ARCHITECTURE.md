@@ -28,7 +28,7 @@ The CLI sends a single prompt and returns text. It requests unload after each ge
 
 ## Owner-only voice preview
 
-`voice-enroll` captures three short samples and stores only unit-normalized speaker embeddings. Windows DPAPI encrypts them for the current account. `voice-ask` checks the active, unlocked desktop and captures up to nine seconds in memory, ending early after enough speech and about 1.4 seconds of quiet.
+`voice-enroll` captures three short samples and stores only unit-normalized speaker embeddings. Windows DPAPI encrypts them for the current account. `voice-ask` checks the active, unlocked desktop and captures up to nine seconds in memory, ending early after enough speech and about 1.1 seconds of quiet.
 
 ```text
 Microphone → CAM++ speaker match → local Whisper → fresh code check

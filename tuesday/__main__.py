@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
+from functools import partial
 
 from .core.inference import ask_local
 from .core.resources import snapshot
@@ -41,7 +42,7 @@ def main() -> int:
         else:
             from .voice.session import run
 
-            run(args.command, ask_local, getattr(args, "device", None))
+            run(args.command, partial(ask_local, spoken=True), getattr(args, "device", None))
     except ModuleNotFoundError as error:
         print(f"Tuesday: Voice dependencies are missing ({error.name}). Run scripts/setup-voice.ps1.", file=sys.stderr)
         return 1

@@ -67,7 +67,7 @@ Press **M** in the listener window to mute or resume the microphone, or **Ctrl+C
 
 To personalize wake recognition, stop the listener and run `.\.venv\Scripts\python.exe -m tuesday voice-refine`. At each **Speak now** prompt, say **Hey Tuesday** three times with short pauses. The longer recording gives the speaker model more evidence to compare with your existing enrollment. If a sample fails, retry that sample. The three accepted wake embeddings are stored encrypted when you finish. Start `voice-wake` again to try the personalized profile. Running `voice-enroll` again replaces both the general and wake samples.
 
-For voice questions, read the digits and continue directly into your question. Once enough speech is captured, about 1.4 seconds of quiet can end the recording early. The same speaker and code checks apply before a reply.
+For voice questions, read the digits and continue directly into your question. Once enough speech is captured, about 1.1 seconds of quiet can end the recording early. Spoken replies use short, plain-language answers. The same speaker and code checks apply before a reply.
 
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)

@@ -27,6 +27,27 @@ def matches_owner(enrolled, embedding) -> bool:
     return np.median(enrolled @ embedding) >= MATCH
 
 
+def spoken_reply(text: str) -> str:
+    """Keep model formatting and repeated filler out of speech synthesis."""
+    text = re.sub(r"\x60\x60\x60.*?\x60\x60\x60", " ", text, flags=re.DOTALL)
+    text = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"(?m)^\s*(?:[#>]+|[-*+] |\d+[.)] )\s*", "", text)
+    text = text.translate(str.maketrans("", "", "*_\x60|"))
+    text = " ".join(text.split())
+    text = re.sub(r"\b([\w]+)(?:[\s,]+\1\b){2,}", r"\1", text, flags=re.IGNORECASE)
+    if not any(character.isalnum() for character in text):
+        return "I don't have a short answer. Try asking one specific question."
+    words = text.split()
+    if len(words) <= 40:
+        return text
+    short = " ".join(words[:40])
+    endings = list(re.finditer(r"[.!?](?=\s|$)", short))
+    if endings and endings[-1].end() >= len(short) // 2:
+        return short[:endings[-1].end()]
+    return short.rstrip(",;:-") + "."
+
+
 def challenge_prompt(transcript: str, challenge: str) -> str:
     """Extract the question only when the transcript starts with the challenge."""
     prefix = ""
@@ -88,7 +109,7 @@ def respond(audio, challenge, models, enrolled, generate, say, allowed) -> None:
         return
     reply = generate(prompt)
     if allowed():
-        say(reply)
+        say(spoken_reply(reply))
 
 
 def run(command: str, generate, device: int | None = None) -> None:

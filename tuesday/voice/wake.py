@@ -14,12 +14,13 @@ import sounddevice
 from ..core.inference import InferenceError
 from .audio import RATE, Models, RejectedVoice, capture
 from .profile import SAMPLE_COUNT, load_voice_profile, profile_path, save_profile
-from .session import CACHE, matches_owner, new_challenge, respond
+from .session import CACHE, DIGITS, matches_owner, new_challenge, respond
 from .windows import desktop_unlocked, speak
 
 WAKE_MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 CHECK_INTERVAL = 0.1
 BLOCK_SIZE = int(RATE * CHECK_INTERVAL)
+DIGIT_WORDS = {digit: word for word, digit in DIGITS.items()}
 
 
 class ListenerControls:
@@ -161,7 +162,8 @@ def run_wake(generate, device: int | None) -> None:
                 continue
             challenge = new_challenge()
             controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
-            say(f"After the tone, say {', '.join(challenge)}, then ask your question.")
+            spoken_code = ", ".join(DIGIT_WORDS[digit] for digit in challenge)
+            say(f"After the tone, say {spoken_code}. Then ask your question.")
             audio = capture(
                 12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120),
                 end_on_silence=True,

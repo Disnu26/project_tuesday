@@ -16,7 +16,7 @@ class RecordingTests(unittest.TestCase):
         blocks = [quiet] * 17 + [speech] * 18 + [quiet] * 8 + [speech] * 11 + [quiet] * 30
         mic.read.side_effect = [(block, False) for block in blocks]
         audio = _read(mic, 80, lambda: True, (0.002, 1.5))
-        self.assertEqual(mic.read.call_count, 17 + 18 + 8 + 11 + 14)
+        self.assertEqual(mic.read.call_count, 17 + 18 + 8 + 11 + 11)
         self.assertEqual(np.count_nonzero(audio), 29 * len(speech))
 
     def test_silence_without_speech_keeps_the_initial_window(self):
@@ -111,6 +111,17 @@ class WakeTests(unittest.TestCase):
 
 
 class VoiceGateTests(unittest.TestCase):
+    def test_spoken_reply_removes_formatting_and_repeated_filler(self):
+        text = "**Quick answer**\n1. VRAM stores [graphics data](https://example.com). Number number number one."
+        self.assertEqual(
+            session.spoken_reply(text),
+            "Quick answer VRAM stores graphics data. Number one.",
+        )
+
+    def test_spoken_reply_has_a_hard_word_limit(self):
+        text = " ".join(f"word{index}" for index in range(50))
+        self.assertEqual(len(session.spoken_reply(text).split()), 40)
+
     def test_challenge_accepts_digits_or_words_and_preserves_question(self):
         self.assertEqual(session.challenge_prompt("One two three, four five six. What time?", "123456"), "What time?")
         self.assertEqual(session.challenge_prompt("123456, What time?", "123456"), "What time?")

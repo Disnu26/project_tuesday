@@ -21,6 +21,11 @@ class Model:
 
 # Initial admission estimates. Measure peak allocation before changing these budgets.
 MODELS = (Model("qwen3:8b-q4_K_M", 6400), Model("qwen3:4b-q4_K_M", 3600))
+SPOKEN_INSTRUCTIONS = (
+    "Answer aloud in plain English. Give the answer directly in one or two short sentences, "
+    "at most 40 words. Avoid Markdown, numbered lists, links, and repeated words. "
+    "For a broad question, give only the main point."
+)
 
 
 def select_model(installed: set[str], resources: ResourceSnapshot) -> Model:
@@ -85,16 +90,20 @@ class Ollama:
         if self._models("/api/ps"):
             raise InferenceError("Ollama still has a model loaded. Wait for it to unload before retrying.")
 
-    def generate(self, model: Model, prompt: str) -> str:
+    def generate(self, model: Model, prompt: str, *, spoken: bool = False) -> str:
+        messages = []
+        if spoken:
+            messages.append({"role": "system", "content": SPOKEN_INSTRUCTIONS})
+        messages.append({"role": "user", "content": prompt})
         result = self._request(
             "/api/chat",
             {
                 "model": model.tag,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": messages,
                 "stream": False,
                 "think": False,
                 "keep_alive": 0,
-                "options": {"num_ctx": 4096, "num_predict": 1024},
+                "options": {"num_ctx": 4096, "num_predict": 96 if spoken else 1024},
             },
             timeout=120,
         )
@@ -106,7 +115,7 @@ class Ollama:
         raise InferenceError("Ollama returned no completed text response.")
 
 
-def ask_local(prompt: str, report_model=None) -> str:
+def ask_local(prompt: str, report_model=None, *, spoken: bool = False) -> str:
     if not prompt.strip() or len(prompt.encode("utf-8")) > 8000:
         raise InferenceError("Provide a nonempty prompt of at most 8000 UTF-8 bytes.")
     with inference_lease() as acquired:
@@ -117,4 +126,4 @@ def ask_local(prompt: str, report_model=None) -> str:
         model = select_model(provider.installed_models(), snapshot())
         if report_model is not None:
             report_model(model.tag)
-        return provider.generate(model, prompt)
+        return provider.generate(model, prompt, spoken=spoken)
