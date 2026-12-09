@@ -23,8 +23,8 @@ def new_challenge() -> str:
     return "".join(secrets.choice("0123456789") for _ in range(CHALLENGE_LENGTH))
 
 
-def matches_owner(models, enrolled, audio) -> bool:
-    return np.median(enrolled @ models.embed(audio)) >= MATCH
+def matches_owner(enrolled, embedding) -> bool:
+    return np.median(enrolled @ embedding) >= MATCH
 
 
 def challenge_prompt(transcript: str, challenge: str) -> str:
@@ -71,7 +71,7 @@ def listen(generate, device: int | None = None) -> None:
     challenge = new_challenge()
     input(f"Press Enter and wait for 'Speak now'. Read the digits, then ask your question:\n{' '.join(challenge)}\n")
     try:
-        audio = capture(9, device)
+        audio = capture(9, device, end_on_silence=True)
         respond(audio, challenge, models, enrolled, generate, speak, desktop_unlocked)
     except RejectedVoice:
         return
@@ -79,7 +79,7 @@ def listen(generate, device: int | None = None) -> None:
 
 def respond(audio, challenge, models, enrolled, generate, say, allowed) -> None:
     for section in (audio, *np.array_split(audio, 2)):
-        if not matches_owner(models, enrolled, section):
+        if not matches_owner(enrolled, models.embed(section)):
             return
     if not allowed():
         return
@@ -105,10 +105,13 @@ def run(command: str, generate, device: int | None = None) -> None:
         elif command == "voice-forget":
             profile_path().unlink(missing_ok=True)
             print("Owner voice profile removed.")
-        elif command == "voice-wake":
-            from .wake import run_wake
+        elif command in ("voice-wake", "voice-refine"):
+            from .wake import refine_wake, run_wake
 
-            run_wake(generate, device)
+            if command == "voice-refine":
+                refine_wake(device)
+            else:
+                run_wake(generate, device)
         else:
             listen(generate, device)
     except RejectedVoice as error:

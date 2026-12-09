@@ -4,10 +4,27 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from tuesday.voice import session, wake
-from tuesday.voice.audio import RATE, RejectedVoice, trim_recording
+from tuesday.voice.audio import RATE, RejectedVoice, _read, trim_recording
 
 
 class RecordingTests(unittest.TestCase):
+    def test_recording_stops_after_speech_and_trailing_silence(self):
+        mic = Mock()
+        quiet = np.zeros((RATE // 10, 1), dtype=np.float32)
+        speech = np.full_like(quiet, 0.03)
+        # Include a pause between the digits and the question.
+        blocks = [quiet] * 17 + [speech] * 18 + [quiet] * 8 + [speech] * 11 + [quiet] * 30
+        mic.read.side_effect = [(block, False) for block in blocks]
+        audio = _read(mic, 80, lambda: True, (0.002, 1.5))
+        self.assertEqual(mic.read.call_count, 17 + 18 + 8 + 11 + 14)
+        self.assertEqual(np.count_nonzero(audio), 29 * len(speech))
+
+    def test_silence_without_speech_keeps_the_initial_window(self):
+        mic = Mock()
+        mic.read.return_value = (np.zeros((RATE // 10, 1)), False)
+        _read(mic, 20, lambda: True, (0.002, 1.5))
+        self.assertEqual(mic.read.call_count, 20)
+
     def test_quiet_speech_above_background_passes(self):
         noise = np.full(RATE * 2 // 5, 0.0003, dtype=np.float32)
         speech = np.full(RATE * 2, 0.003, dtype=np.float32)

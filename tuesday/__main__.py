@@ -18,6 +18,7 @@ def main() -> int:
     voice_commands = (
         ("voice-check", "Check microphone levels before enrolling"),
         ("voice-enroll", "Enroll or replace your local voice profile"),
+        ("voice-refine", "Personalize wake recognition with three Hey Tuesday samples"),
         ("voice-ask", "Speak one verified question to Tuesday"),
         ("voice-wake", "Listen for Hey Tuesday until stopped"),
     )

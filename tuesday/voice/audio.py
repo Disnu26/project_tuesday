@@ -12,22 +12,42 @@ RATE = 16000
 SPEAKER_MODEL = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 WHISPER = "sherpa-onnx-whisper-tiny.en"
 FRAME_SAMPLES = RATE // 50
+FRAMES_PER_SECOND = RATE // FRAME_SAMPLES
+END_SILENCE_BLOCKS = 14  # 1.4 seconds at 100 ms per block
 
 
 class RejectedVoice(Exception):
     """Capture or verification did not support handling a voice command."""
 
 
-def _read(microphone, blocks: int, allowed) -> np.ndarray:
+def _levels(samples: np.ndarray) -> np.ndarray:
+    return np.sqrt(np.mean(samples.reshape(-1, FRAME_SAMPLES) ** 2, axis=1))
+
+
+def _read(microphone, blocks: int, allowed, endpoint: tuple[float, float] | None = None) -> np.ndarray:
     chunks = []
+    voiced_frames = quiet_blocks = 0
     for _ in range(blocks):
         audio, overflowed = microphone.read(RATE // 10)
         if overflowed:
             raise RejectedVoice("The microphone dropped audio. Try another input device.")
         if not allowed():
             raise RejectedVoice("Recording paused or the Windows desktop locked.")
-        chunks.append(audio[:, 0].copy())
+        chunk = audio[:, 0].copy()
+        chunks.append(chunk)
+        if endpoint is not None:
+            threshold, minimum_seconds = endpoint
+            active = np.count_nonzero(_levels(chunk) > threshold)
+            voiced_frames += active
+            quiet_blocks = 0 if active else quiet_blocks + 1
+            if voiced_frames >= minimum_seconds * FRAMES_PER_SECOND and quiet_blocks >= END_SILENCE_BLOCKS:
+                break
     return np.concatenate(chunks)
+
+
+def _noise_threshold(noise: np.ndarray) -> tuple[float, float]:
+    noise_level = float(np.median(_levels(noise)))
+    return noise_level, max(0.0008, noise_level * 2.5)
 
 
 def trim_recording(samples: np.ndarray, noise: np.ndarray, minimum_seconds: float) -> np.ndarray:
@@ -36,13 +56,10 @@ def trim_recording(samples: np.ndarray, noise: np.ndarray, minimum_seconds: floa
     if np.mean(np.abs(samples) >= 0.99) > 0.01:
         raise RejectedVoice("The microphone clipped. Lower its input volume or move farther away.")
 
-    noise_frames = noise.reshape(-1, FRAME_SAMPLES)
-    noise_level = float(np.median(np.sqrt(np.mean(noise_frames ** 2, axis=1))))
-    threshold = max(0.0008, noise_level * 2.5)
-    frames = samples.reshape(-1, FRAME_SAMPLES)
-    levels = np.sqrt(np.mean(frames ** 2, axis=1))
+    noise_level, threshold = _noise_threshold(noise)
+    levels = _levels(samples)
     active = np.flatnonzero(levels > threshold)
-    voiced_seconds = len(active) / 50
+    voiced_seconds = len(active) / FRAMES_PER_SECOND
     if voiced_seconds < minimum_seconds:
         if not len(active):
             raise RejectedVoice(
@@ -60,7 +77,7 @@ def trim_recording(samples: np.ndarray, noise: np.ndarray, minimum_seconds: floa
 
 def capture(
     seconds: int, device: int | None = None, minimum_seconds: float = 1.5,
-    *, allowed=desktop_unlocked, on_ready=None,
+    *, allowed=desktop_unlocked, on_ready=None, end_on_silence=False,
 ) -> np.ndarray:
     if not allowed():
         raise RejectedVoice("Unlock Windows before recording.")
@@ -71,7 +88,8 @@ def capture(
         print(f"Speak now. You have {seconds} seconds.", flush=True)
         if on_ready is not None and allowed():
             on_ready()
-        samples = _read(microphone, seconds * 10, allowed)
+        endpoint = (_noise_threshold(noise)[1], minimum_seconds) if end_on_silence else None
+        samples = _read(microphone, seconds * 10, allowed, endpoint)
     return trim_recording(samples, noise, minimum_seconds)
 
 

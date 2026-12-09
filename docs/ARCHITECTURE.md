@@ -28,7 +28,7 @@ The CLI sends a single prompt and returns text. It requests unload after each ge
 
 ## Owner-only voice preview
 
-`voice-enroll` captures three short samples and stores only unit-normalized speaker embeddings. Windows DPAPI encrypts them for the current account. `voice-ask` checks the active, unlocked desktop and captures one nine-second turn in memory.
+`voice-enroll` captures three short samples and stores only unit-normalized speaker embeddings. Windows DPAPI encrypts them for the current account. `voice-ask` checks the active, unlocked desktop and captures up to nine seconds in memory, ending early after enough speech and about 1.4 seconds of quiet.
 
 ```text
 Microphone → CAM++ speaker match → local Whisper → fresh code check
@@ -45,7 +45,7 @@ The speaker gate checks the full sample and both halves before transcription. Th
 | `tuesday/voice/windows.py` | Desktop state checks and local speech output |
 | `tuesday/voice/wake.py` | Opt-in CPU keyword detection, mute and lock handling, and hands-free turn control |
 
-`voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A matching keyword supplies up to two seconds of in-memory audio to the speaker verifier. Only a verified wake voice receives a fresh spoken challenge. The wake stream closes before Tuesday speaks, and the subsequent command uses the existing speaker and code checks. Whisper loads on the first verified turn that reaches transcription. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
+`voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A matching keyword supplies up to two seconds of in-memory audio to the speaker verifier. Optional `voice-refine` checks three wake samples against the general enrollment and adds encrypted wake-specific embeddings. Only a verified wake voice receives a fresh spoken challenge. The wake stream closes before Tuesday speaks, and the subsequent command uses the general speaker references and code checks. Whisper loads on the first verified turn that reaches transcription. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
 
 ## Planned service boundaries
 

@@ -13,7 +13,7 @@ import sounddevice
 
 from ..core.inference import InferenceError
 from .audio import RATE, Models, RejectedVoice, capture
-from .profile import load_profile, profile_path
+from .profile import SAMPLE_COUNT, load_voice_profile, profile_path, save_profile
 from .session import CACHE, matches_owner, new_challenge, respond
 from .windows import desktop_unlocked, speak
 
@@ -95,6 +95,32 @@ class WakeDetector:
         return False
 
 
+def refine_wake(device: int | None) -> None:
+    path = profile_path()
+    if not path.is_file():
+        raise RuntimeError("No owner voice profile. Run voice-enroll first.")
+    profile_version = path.stat().st_mtime_ns
+    models = Models(CACHE)
+    enrolled, _ = load_voice_profile(path, models.speaker.dim)
+    detector = WakeDetector(CACHE)
+    samples = []
+    for index in range(SAMPLE_COUNT):
+        input(f'Sample {index + 1}/{SAMPLE_COUNT}. Press Enter, then say "Hey Tuesday" at Speak now.\n')
+        audio = capture(4, device, minimum_seconds=0.35, end_on_silence=True)
+        stream = detector.spotter.create_stream()
+        padded = np.pad(audio.astype(np.float32, copy=False), (0, RATE // 2))
+        if not detector.detect(stream, padded):
+            raise RuntimeError('The wake phrase was unclear. Try again and say "Hey Tuesday" once.')
+        embedding = models.embed(audio)
+        if not matches_owner(enrolled, embedding):
+            raise RuntimeError("The wake sample did not match your enrolled voice.")
+        samples.append(embedding)
+    if not desktop_unlocked() or path.stat().st_mtime_ns != profile_version:
+        raise RuntimeError("The Windows session or enrollment changed. Run voice-refine again.")
+    save_profile(path, enrolled, np.stack(samples))
+    print("Personalized wake samples saved. Your voice enrollment is still active.")
+
+
 def run_wake(generate, device: int | None) -> None:
     path = profile_path()
     if not path.is_file():
@@ -112,7 +138,7 @@ def run_wake(generate, device: int | None) -> None:
             continue
         try:
             profile_version = path.stat().st_mtime_ns
-            enrolled = load_profile(path, models.speaker.dim)
+            enrolled, wake_samples = load_voice_profile(path, models.speaker.dim)
 
             def turn_allowed() -> bool:
                 return controls.allowed() and path.stat().st_mtime_ns == profile_version
@@ -120,12 +146,16 @@ def run_wake(generate, device: int | None) -> None:
             def say(text: str) -> None:
                 speak(text, allowed=turn_allowed)
 
-            if not matches_owner(models, enrolled, wake_audio) or not turn_allowed():
+            references = enrolled if wake_samples is None else wake_samples
+            if not matches_owner(references, models.embed(wake_audio)) or not turn_allowed():
                 continue
             challenge = new_challenge()
             controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
             say(f"After the tone, say {', '.join(challenge)}, then ask your question.")
-            audio = capture(12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120))
+            audio = capture(
+                12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120),
+                end_on_silence=True,
+            )
             respond(audio, challenge, models, enrolled, generate, say, turn_allowed)
         except RejectedVoice:
             continue

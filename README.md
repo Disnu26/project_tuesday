@@ -65,5 +65,9 @@ Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. Once t
 
 Press **M** in the listener window to mute or resume the microphone, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Start the listener with the same `--device` option you used for enrollment, if any. On a checkout missing the wake model, rerun `scripts/setup-voice.ps1`.
 
+To personalize wake recognition, stop the listener and run `.\.venv\Scripts\python.exe -m tuesday voice-refine`. Say **Hey Tuesday** for each of the three prompts. Tuesday checks each sample against your existing enrollment and stores only the encrypted wake embeddings. Start `voice-wake` again to try the personalized profile. Running `voice-enroll` again replaces both the general and wake samples.
+
+For voice questions, read the digits and continue directly into your question. Once enough speech is captured, about 1.4 seconds of quiet can end the recording early. The same speaker and code checks apply before a reply.
+
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)
