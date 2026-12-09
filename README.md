@@ -37,5 +37,19 @@ In a second terminal, download a model or run Tuesday. If the Python launcher ca
 py -3.10 -m tuesday ask "Explain what VRAM is in two sentences."
 ```
 
+## Owner-only voice preview
+
+Run these commands in an unlocked Windows desktop with an available microphone and speakers. Start Ollama first. Voice setup downloads the models into the ignored local cache. The voice commands use the project virtual environment.
+
+```powershell
+.\scripts\setup-voice.ps1 -Python "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe"
+.\.venv\Scripts\python.exe -m tuesday voice-enroll
+.\.venv\Scripts\python.exe -m tuesday voice-ask
+```
+
+Read the three enrollment sentences when prompted. For each voice question, press Enter, say the six displayed digits one at a time, then ask your question in the same recording window. Tuesday verifies the speaker before transcription and checks the code before sending the question to local Ollama. Accepted replies use an installed female Windows SAPI voice. Run `voice-forget` to remove your Windows-user-encrypted profile. Raw recordings are kept in memory for processing.
+
+This preview uses English and a single push-to-talk turn. Speaker matching and the changing code help reject other voices and fixed recordings. Accuracy on your microphone, mixed-speaker rejection, and resistance to synthetic voices need testing. Hands-free wake is a later phase.
+
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)

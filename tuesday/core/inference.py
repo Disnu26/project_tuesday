@@ -6,7 +6,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .resources import ResourceSnapshot
+from .resources import ResourceSnapshot, inference_lease, snapshot
 
 
 class InferenceError(RuntimeError):
@@ -104,3 +104,17 @@ class Ollama:
             if isinstance(content, str) and content.strip():
                 return content
         raise InferenceError("Ollama returned no completed text response.")
+
+
+def ask_local(prompt: str, report_model=None) -> str:
+    if not prompt.strip() or len(prompt.encode("utf-8")) > 8000:
+        raise InferenceError("Provide a nonempty prompt of at most 8000 UTF-8 bytes.")
+    with inference_lease() as acquired:
+        if not acquired:
+            raise InferenceError("Tuesday is already handling an inference request.")
+        provider = Ollama()
+        provider.require_idle()
+        model = select_model(provider.installed_models(), snapshot())
+        if report_model is not None:
+            report_model(model.tag)
+        return provider.generate(model, prompt)

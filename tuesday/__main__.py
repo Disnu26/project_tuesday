@@ -5,8 +5,8 @@ import json
 import sys
 from dataclasses import asdict
 
-from .core.inference import InferenceError, Ollama, select_model
-from .core.resources import inference_lease, snapshot
+from .core.inference import ask_local
+from .core.resources import snapshot
 
 
 def main() -> int:
@@ -15,6 +15,9 @@ def main() -> int:
     commands.add_parser("status", help="Show available RAM and NVIDIA VRAM")
     ask = commands.add_parser("ask", help="Send one text prompt to local Ollama")
     ask.add_argument("prompt")
+    commands.add_parser("voice-enroll", help="Enroll or replace your local voice profile")
+    commands.add_parser("voice-ask", help="Speak one verified question to Tuesday")
+    commands.add_parser("voice-forget", help="Delete your local voice profile")
     args = parser.parse_args()
 
     if sys.platform != "win32":
@@ -22,22 +25,23 @@ def main() -> int:
     if args.command == "status":
         print(json.dumps(asdict(snapshot())))
         return 0
-    if not args.prompt.strip() or len(args.prompt.encode("utf-8")) > 8000:
-        ask.error("provide a nonempty prompt of at most 8000 UTF-8 bytes")
-
     try:
-        with inference_lease() as acquired:
-            if not acquired:
-                raise InferenceError("Tuesday is already handling an inference request.")
-            provider = Ollama()
-            provider.require_idle()
-            model = select_model(provider.installed_models(), snapshot())
-            print(f"Using {model.tag}", file=sys.stderr)
-            reply = provider.generate(model, args.prompt)
-            print(reply)
-    except (InferenceError, OSError) as error:
+        if args.command == "ask":
+            if not args.prompt.strip() or len(args.prompt.encode("utf-8")) > 8000:
+                ask.error("provide a nonempty prompt of at most 8000 UTF-8 bytes")
+            print(ask_local(args.prompt, lambda tag: print(f"Using {tag}", file=sys.stderr)))
+        else:
+            from .voice.session import run
+
+            run(args.command, ask_local)
+    except ModuleNotFoundError as error:
+        print(f"Tuesday: Voice dependencies are missing ({error.name}). Run scripts/setup-voice.ps1.", file=sys.stderr)
+        return 1
+    except (RuntimeError, OSError) as error:
         print(f"Tuesday: {error}", file=sys.stderr)
         return 1
+    except (EOFError, KeyboardInterrupt):
+        return 130
     return 0
 
 
