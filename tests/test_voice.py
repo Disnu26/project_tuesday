@@ -4,6 +4,30 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from tuesday.voice import session
+from tuesday.voice.audio import RATE, RejectedVoice, trim_recording
+
+
+class RecordingTests(unittest.TestCase):
+    def test_quiet_speech_above_background_passes(self):
+        noise = np.full(RATE * 2 // 5, 0.0003, dtype=np.float32)
+        speech = np.full(RATE * 2, 0.003, dtype=np.float32)
+        recording = np.concatenate((np.zeros(RATE), speech, np.zeros(RATE)))
+        trimmed = trim_recording(recording, noise, 1.0)
+        self.assertLess(len(trimmed), len(recording))
+        self.assertGreaterEqual(len(trimmed), len(speech))
+
+    def test_muted_input_reports_no_speech(self):
+        with self.assertRaisesRegex(RejectedVoice, "No clear speech"):
+            trim_recording(np.zeros(RATE * 2), np.zeros(RATE * 2 // 5), 1.0)
+
+    def test_clipped_input_reports_clipping(self):
+        with self.assertRaisesRegex(RejectedVoice, "clipped"):
+            trim_recording(np.ones(RATE * 2), np.zeros(RATE * 2 // 5), 1.0)
+
+    def test_brief_input_reports_detected_duration(self):
+        recording = np.concatenate((np.full(RATE // 5, 0.02), np.zeros(RATE)))
+        with self.assertRaisesRegex(RejectedVoice, "only 0.2s"):
+            trim_recording(recording, np.zeros(RATE * 2 // 5), 1.0)
 
 
 class VoiceGateTests(unittest.TestCase):

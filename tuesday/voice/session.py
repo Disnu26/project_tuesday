@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pywintypes
-from sounddevice import PortAudioError
+from sounddevice import PortAudioError, query_devices
 
 from .audio import Models, RejectedVoice, capture
 from .profile import load_profile, profile_path, save_profile
@@ -32,7 +32,7 @@ def challenge_prompt(transcript: str, challenge: str) -> str:
     return ""
 
 
-def enroll() -> None:
+def enroll(device: int | None = None) -> None:
     if not desktop_unlocked():
         raise RuntimeError("Unlock Windows before enrolling your voice.")
     models = Models(CACHE)
@@ -43,8 +43,8 @@ def enroll() -> None:
         "Please tell me how much memory is available right now.",
     )
     for phrase in phrases:
-        input(f"Press Enter, then say this within five seconds:\n{phrase}\n")
-        embeddings.append(models.embed(capture(5)))
+        input(f"Press Enter and wait for 'Speak now':\n{phrase}\n")
+        embeddings.append(models.embed(capture(7, device, minimum_seconds=1.0)))
     samples = np.stack(embeddings)
     if np.min(samples @ samples.T) < MATCH or not desktop_unlocked():
         raise RuntimeError("Enrollment samples did not match. Try again in a quiet room.")
@@ -52,7 +52,7 @@ def enroll() -> None:
     print("Owner voice profile saved for the current Windows user.")
 
 
-def listen(generate) -> None:
+def listen(generate, device: int | None = None) -> None:
     if not desktop_unlocked():
         return
     path = profile_path()
@@ -61,9 +61,9 @@ def listen(generate) -> None:
     models = Models(CACHE, transcribe=True)
     enrolled = load_profile(path, models.speaker.dim)
     challenge = "".join(secrets.choice("0123456789") for _ in range(CHALLENGE_LENGTH))
-    input(f"Press Enter, read these digits one at a time, then say your question:\n{' '.join(challenge)}\n")
+    input(f"Press Enter and wait for 'Speak now'. Read the digits, then ask your question:\n{' '.join(challenge)}\n")
     try:
-        audio = capture(9)
+        audio = capture(9, device)
         halves = np.array_split(audio, 2)
         for section in (audio, *halves):
             if np.median(enrolled @ models.embed(section)) < MATCH:
@@ -80,19 +80,23 @@ def listen(generate) -> None:
         return
 
 
-def run(command: str, generate) -> None:
+def run(command: str, generate, device: int | None = None) -> None:
     if not desktop_unlocked():
         return
     try:
         if command == "voice-enroll":
-            enroll()
+            enroll(device)
+        elif command == "voice-check":
+            print(f"Input device: {query_devices(device, 'input')['name']}")
+            input("Press Enter, wait for 'Speak now', then say a full sentence.\n")
+            capture(7, device, minimum_seconds=1.0)
+            print("Microphone check passed. Use the same device for enrollment.")
         elif command == "voice-forget":
             profile_path().unlink(missing_ok=True)
             print("Owner voice profile removed.")
         else:
-            listen(generate)
-    except RejectedVoice:
-        if command == "voice-enroll":
-            raise RuntimeError("Enrollment audio was too short, quiet, or clipped. Try again.") from None
+            listen(generate, device)
+    except RejectedVoice as error:
+        raise RuntimeError(str(error) or "The speaker model could not use this sample.") from None
     except (PortAudioError, pywintypes.error, ValueError, KeyError) as error:
         raise RuntimeError(f"Voice operation failed: {error}") from error

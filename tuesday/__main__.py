@@ -15,8 +15,14 @@ def main() -> int:
     commands.add_parser("status", help="Show available RAM and NVIDIA VRAM")
     ask = commands.add_parser("ask", help="Send one text prompt to local Ollama")
     ask.add_argument("prompt")
-    commands.add_parser("voice-enroll", help="Enroll or replace your local voice profile")
-    commands.add_parser("voice-ask", help="Speak one verified question to Tuesday")
+    voice_commands = (
+        ("voice-check", "Check microphone levels before enrolling"),
+        ("voice-enroll", "Enroll or replace your local voice profile"),
+        ("voice-ask", "Speak one verified question to Tuesday"),
+    )
+    for command, help_text in voice_commands:
+        voice = commands.add_parser(command, help=help_text)
+        voice.add_argument("--device", type=int, help="Input device index from python -m sounddevice")
     commands.add_parser("voice-forget", help="Delete your local voice profile")
     args = parser.parse_args()
 
@@ -33,7 +39,7 @@ def main() -> int:
         else:
             from .voice.session import run
 
-            run(args.command, ask_local)
+            run(args.command, ask_local, getattr(args, "device", None))
     except ModuleNotFoundError as error:
         print(f"Tuesday: Voice dependencies are missing ({error.name}). Run scripts/setup-voice.ps1.", file=sys.stderr)
         return 1

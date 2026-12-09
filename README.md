@@ -47,7 +47,9 @@ Run these commands in an unlocked Windows desktop with an available microphone a
 .\.venv\Scripts\python.exe -m tuesday voice-ask
 ```
 
-Read the three enrollment sentences when prompted. For each voice question, press Enter, say the six displayed digits one at a time, then ask your question in the same recording window. Tuesday verifies the speaker before transcription and checks the code before sending the question to local Ollama. Accepted replies use an installed female Windows SAPI voice. Run `voice-forget` to remove your Windows-user-encrypted profile. Raw recordings are kept in memory for processing.
+For enrollment and questions, press Enter and wait for **Speak now**. Read the full sentence during each enrollment prompt. For questions, say the six displayed digits one at a time, then ask your question in the same recording window. Tuesday verifies the speaker before transcription and checks the code before sending the question to local Ollama. Accepted replies use an installed female Windows SAPI voice. Run `voice-forget` to remove your Windows-user-encrypted profile. Raw recordings are kept in memory for processing.
+
+If enrollment rejects a sample, run `.\.venv\Scripts\python.exe -m tuesday voice-check` to check the capture and get a specific error. Use `.\.venv\Scripts\python.exe -m sounddevice` to list inputs and pass `--device INDEX` to the voice commands to select one. Use the same device for enrollment and questions.
 
 This preview uses English and a single push-to-talk turn. Speaker matching and the changing code help reject other voices and fixed recordings. Accuracy on your microphone, mixed-speaker rejection, and resistance to synthetic voices need testing. Hands-free wake is a later phase.
 
