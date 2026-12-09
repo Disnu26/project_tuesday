@@ -45,7 +45,7 @@ Start Ollama and open PowerShell in the project directory. On a new checkout, ru
 .\.venv\Scripts\python.exe -m tuesday voice-wake
 ```
 
-Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. After the tone, ask your question in English. Tuesday speaks the reply and returns to listening. Anyone near the microphone can use voice conversation while Windows is unlocked. If the keyword detector misses a short utterance, local speech recognition checks for the wake phrase. For a single push-to-talk question, run `voice-ask` and wait for **Speak now**.
+Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. After the tone, ask your question in English. Tuesday speaks the reply and returns to listening. Anyone near the microphone can use voice conversation while Windows is unlocked. If the keyword detector misses a short utterance, the local backup can recognize **Hey Tuesday**, **Hi Tuesday**, **Hello Tuesday**, or **Tuesday** by itself. For a single push-to-talk question, run `voice-ask` and wait for **Speak now**.
 
 Press **M** in the listener window to mute or resume, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Use `.\.venv\Scripts\python.exe -m sounddevice` to list inputs, and pass `--device INDEX` to select one. Run `voice-check` to check the selected input.
 

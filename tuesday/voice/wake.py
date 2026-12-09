@@ -1,7 +1,7 @@
 """Opt-in streaming wake-word detection for an unlocked Windows desktop."""
 
+import json
 import msvcrt
-import re
 import sys
 import time
 import winsound
@@ -26,6 +26,8 @@ WAKE_MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 CHECK_INTERVAL = 0.1
 BLOCK_SIZE = int(RATE * CHECK_INTERVAL)
 WAKE_THRESHOLD = 0.18
+BACKUP_MODEL = "vosk-model-small-en-us-0.15"
+BACKUP_WAKE_PHRASES = ("hey tuesday", "hi tuesday", "hello tuesday", "tuesday")
 DIGIT_WORDS = {digit: word for word, digit in DIGITS.items()}
 
 
@@ -39,7 +41,7 @@ class ShortUtterance:
     """Collect a short sound span for the owner-gated backup check."""
 
     def __init__(self):
-        self.recent = deque(maxlen=30)
+        self.recent = deque(maxlen=31)
         self.length = self.quiet = self.voiced = 0
 
     def push(self, block: np.ndarray, rms: float) -> np.ndarray | None:
@@ -51,13 +53,34 @@ class ShortUtterance:
         elif self.length:
             self.length += 1
             self.quiet += 1
-            if self.quiet == 5:
+            if self.quiet == 6:
                 length = self.length
                 eligible = self.voiced >= 3 and length - self.quiet <= 23
                 self.length = self.quiet = self.voiced = 0
                 if eligible:
                     return np.concatenate(list(self.recent)[-(length + 2):])
         return None
+
+
+class WakePhraseRecognizer:
+    def __init__(self, cache: Path):
+        import vosk
+
+        model_path = cache / BACKUP_MODEL
+        if not (model_path / "am" / "final.mdl").is_file():
+            raise RuntimeError("Wake backup model is missing. Run scripts/setup-voice.ps1.")
+        vosk.SetLogLevel(-1)
+        self.model = vosk.Model(str(model_path))
+        self.decoder = vosk.KaldiRecognizer(self.model, RATE, json.dumps([*BACKUP_WAKE_PHRASES, "[unk]"]))
+
+    def recognize(self, audio: np.ndarray) -> str:
+        self.decoder.Reset()
+        pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        if self.decoder.AcceptWaveform(pcm):
+            result = self.decoder.Result()
+        else:
+            result = self.decoder.FinalResult()
+        return json.loads(result).get("text", "").strip()
 
 
 class ListenerControls:
@@ -199,7 +222,7 @@ def refine_wake(device: int | None) -> None:
     print("Personalized wake samples saved. Your voice enrollment is still active.")
 
 
-def verify_wake(candidate, models, enrolled, wake_samples, allowed, trace=None) -> bool:
+def verify_wake(candidate, models, enrolled, wake_samples, allowed, recognize, trace=None) -> bool:
     if not allowed():
         return False
     if enrolled is not None:
@@ -219,10 +242,10 @@ def verify_wake(candidate, models, enrolled, wake_samples, allowed, trace=None) 
         return True
     if trace is not None:
         trace("backup_phrase_check_started")
-    recognized = models.transcribe(candidate.audio)
-    passed = re.findall(r"[a-z]+", recognized.casefold()) == ["hey", "tuesday"]
+    recognized = recognize(candidate.audio)
+    passed = recognized in BACKUP_WAKE_PHRASES
     if trace is not None:
-        trace("backup_phrase_check_finished", passed=passed)
+        trace("backup_phrase_check_finished", passed=passed, name_detected="tuesday" in recognized.split())
         if passed:
             trace("wake_phrase_detected", source="backup")
     return passed and allowed()
@@ -233,10 +256,11 @@ def run_wake(generate, device: int | None, trace=None, *, owner_only: bool = Fal
     if path is not None and not path.is_file():
         raise RuntimeError("No owner voice profile. Run voice-enroll first.")
     detector = WakeDetector(CACHE)
+    backup = WakePhraseRecognizer(CACHE)
     models = Models(CACHE, transcribe=not owner_only, speaker_verification=owner_only)
     controls = ListenerControls(path, trace)
     if trace is not None:
-        trace("models_ready", wake_threshold=WAKE_THRESHOLD, owner_only=owner_only,
+        trace("models_ready", wake_threshold=WAKE_THRESHOLD, backup_model=BACKUP_MODEL, owner_only=owner_only,
               speaker_threshold=MATCH if owner_only else None)
 
     while True:
@@ -259,7 +283,7 @@ def run_wake(generate, device: int | None, trace=None, *, owner_only: bool = Fal
             def say(text: str) -> None:
                 speak(text, allowed=turn_allowed)
 
-            if not verify_wake(candidate, models, enrolled, wake_samples, turn_allowed, trace):
+            if not verify_wake(candidate, models, enrolled, wake_samples, turn_allowed, backup.recognize, trace):
                 continue
             challenge = None
             if owner_only:

@@ -2,3 +2,4 @@ numpy==1.26.4
 pywin32==311
 sherpa-onnx==1.12.40
 sounddevice==0.5.3
+vosk==0.3.45

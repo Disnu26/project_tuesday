@@ -45,7 +45,7 @@ In owner-only mode, the speaker gate checks the full sample and both halves befo
 | `tuesday/voice/windows.py` | Desktop state checks and local speech output |
 | `tuesday/voice/wake.py` | Opt-in CPU keyword detection, mute and lock handling, and hands-free turn control |
 
-`voice-wake` runs an English Zipformer keyword spotter on one CPU thread and uses local Whisper as a backup for short utterances. The default listener loads Whisper at startup and uses the tone to signal the question window. In owner-only mode, the backup checks the speaker before transcription, and a verified wake voice receives a fresh code before the tone. Optional `voice-refine` adds encrypted wake-specific embeddings. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
+`voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A local Vosk model checks short utterances against a wake-only vocabulary as a backup. Whisper transcribes the question after the tone. In owner-only mode, the backup checks the speaker before phrase recognition, and a verified wake voice receives a fresh code before the tone. Optional `voice-refine` adds encrypted wake-specific embeddings. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) · [Vosk models](https://alphacephei.com/vosk/models)
 
 ## Planned service boundaries
 

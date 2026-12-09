@@ -61,6 +61,7 @@ class WakeTests(unittest.TestCase):
             patch.object(wake, "load_voice_profile") as load,
             patch.object(wake, "desktop_unlocked", return_value=True),
             patch.object(wake, "WakeDetector") as detector,
+            patch.object(wake, "WakePhraseRecognizer") as backup,
             patch.object(wake, "Models") as models,
             patch.object(wake, "capture", return_value=audio),
             patch.object(wake, "speak") as speak,
@@ -69,7 +70,8 @@ class WakeTests(unittest.TestCase):
         ):
             detector.return_value.wait.side_effect = [wake.WakeCandidate(audio, "backup"), KeyboardInterrupt]
             model = models.return_value
-            model.transcribe.side_effect = ["Hey Tuesday.", "What is VRAM?"]
+            backup.return_value.recognize.return_value = "hey tuesday"
+            model.transcribe.return_value = "What is VRAM?"
             with self.assertRaises(KeyboardInterrupt):
                 wake.run_wake(generate, None, trace)
         profile.assert_not_called()
@@ -86,15 +88,17 @@ class WakeTests(unittest.TestCase):
         candidate = wake.WakeCandidate(np.zeros(wake.RATE), "backup")
         enrolled = np.array([[1, 0]] * 3)
         models = Mock()
+        recognize = Mock()
         models.embed.return_value = np.array([0, 1])
-        self.assertFalse(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
-        models.transcribe.assert_not_called()
+        self.assertFalse(wake.verify_wake(candidate, models, enrolled, None, lambda: True, recognize))
+        recognize.assert_not_called()
 
         models.embed.return_value = np.array([1, 0])
-        models.transcribe.return_value = "Hey, Tuesday."
-        self.assertTrue(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
-        models.transcribe.return_value = "I have a meeting on Tuesday."
-        self.assertFalse(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
+        for phrase, expected in (
+            ("hey tuesday", True), ("hi tuesday", True), ("tuesday", True), ("[unk] tuesday", False),
+        ):
+            recognize.return_value = phrase
+            self.assertEqual(wake.verify_wake(candidate, models, enrolled, None, lambda: True, recognize), expected)
 
     def test_backup_uses_a_short_sound_span_after_keyword_miss(self):
         detector = wake.WakeDetector.__new__(wake.WakeDetector)
@@ -107,7 +111,7 @@ class WakeTests(unittest.TestCase):
         with patch.object(wake.sounddevice, "InputStream") as stream:
             microphone = stream.return_value.__enter__.return_value
             microphone.read.side_effect = [
-                (block, False) for block in [quiet] * 3 + [sound] * 8 + [quiet] * 5
+                (block, False) for block in [quiet] * 3 + [sound] * 8 + [quiet] * 6
             ]
             candidate = detector.wait(None, controls)
         self.assertEqual(candidate.source, "backup")
