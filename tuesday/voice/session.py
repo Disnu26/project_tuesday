@@ -17,6 +17,7 @@ DIGITS = dict(zip("zero one two three four five six seven eight nine".split(), "
 # Initial cosine thresholds. Calibrate against target-microphone acceptance tests.
 MATCH = 0.55
 CHALLENGE_LENGTH = 6
+OPEN_QUESTION_MIN_SECONDS = 0.45
 
 
 def new_challenge() -> str:
@@ -85,40 +86,48 @@ def enroll(device: int | None = None) -> None:
     print("Owner voice profile saved for the current Windows user.")
 
 
-def listen(generate, device: int | None = None) -> None:
+def listen(generate, device: int | None = None, *, owner_only: bool = False) -> None:
     if not desktop_unlocked():
         return
-    path = profile_path()
-    if not path.is_file():
-        raise RuntimeError("No owner voice profile. Run voice-enroll first.")
-    models = Models(CACHE, transcribe=True)
-    enrolled = load_profile(path, models.speaker.dim)
-    challenge = new_challenge()
-    input(f"Press Enter and wait for 'Speak now'. Read the digits, then ask your question:\n{' '.join(challenge)}\n")
+    models = Models(CACHE, transcribe=True, speaker_verification=owner_only)
+    enrolled = challenge = None
+    if owner_only:
+        path = profile_path()
+        if not path.is_file():
+            raise RuntimeError("No owner voice profile. Run voice-enroll first.")
+        enrolled = load_profile(path, models.speaker.dim)
+        challenge = new_challenge()
+        input(f"Press Enter and wait for 'Speak now'. Read the digits, then ask your question:\n{' '.join(challenge)}\n")
+    else:
+        input("Press Enter, wait for 'Speak now', then ask your question.\n")
     try:
-        audio = capture(9, device, end_on_silence=True)
+        audio = capture(
+            9, device, minimum_seconds=1.5 if owner_only else OPEN_QUESTION_MIN_SECONDS,
+            end_on_silence=True,
+        )
         respond(audio, challenge, models, enrolled, generate, speak, desktop_unlocked)
     except RejectedVoice:
         return
 
 
 def respond(audio, challenge, models, enrolled, generate, say, allowed, trace=None) -> None:
-    sections = (audio, *np.array_split(audio, 2))
-    for label, section in zip(("full", "first_half", "second_half"), sections):
-        score = speaker_similarity(enrolled, models.embed(section))
-        passed = score >= MATCH
-        if trace is not None:
-            trace("command_speaker_check", section=label, passed=passed, score=round(score, 3))
-        if not passed:
-            return
+    if enrolled is not None:
+        sections = (audio, *np.array_split(audio, 2))
+        for label, section in zip(("full", "first_half", "second_half"), sections):
+            score = speaker_similarity(enrolled, models.embed(section))
+            passed = score >= MATCH
+            if trace is not None:
+                trace("command_speaker_check", section=label, passed=passed, score=round(score, 3))
+            if not passed:
+                return
     if not allowed():
         return
     if trace is not None:
         trace("transcription_started")
     transcript = models.transcribe(audio)
-    prompt = challenge_prompt(transcript, challenge)
+    prompt = challenge_prompt(transcript, challenge) if challenge is not None else transcript.strip()
     if trace is not None:
-        trace("transcription_finished", speech_found=bool(transcript), challenge_and_question_passed=bool(prompt))
+        trace("transcription_finished", speech_found=bool(transcript), command_accepted=bool(prompt))
     if not prompt or not allowed():
         return
     if trace is not None:
@@ -134,7 +143,7 @@ def respond(audio, challenge, models, enrolled, generate, say, allowed, trace=No
             trace("reply_finished")
 
 
-def run(command: str, generate, device: int | None = None, *, diagnostics=False) -> None:
+def run(command: str, generate, device: int | None = None, *, diagnostics=False, owner_only=False) -> None:
     if not desktop_unlocked():
         return
     try:
@@ -157,11 +166,11 @@ def run(command: str, generate, device: int | None = None, *, diagnostics=False)
                 from .diagnostics import voice_log
 
                 with voice_log(CACHE.parents[2] / "logs") as trace:
-                    run_wake(generate, device, trace)
+                    run_wake(generate, device, trace, owner_only=owner_only)
             else:
-                run_wake(generate, device)
+                run_wake(generate, device, owner_only=owner_only)
         else:
-            listen(generate, device)
+            listen(generate, device, owner_only=owner_only)
     except RejectedVoice as error:
         raise RuntimeError(str(error) or "The speaker model could not use this sample.") from None
     except (PortAudioError, pywintypes.error, ValueError, KeyError) as error:

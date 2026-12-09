@@ -37,41 +37,23 @@ In a second terminal, download a model or run Tuesday. If the Python launcher ca
 py -3.10 -m tuesday ask "Explain what VRAM is in two sentences."
 ```
 
-## Owner-only voice preview
+## Voice preview
 
-Run these commands in an unlocked Windows desktop with an available microphone and speakers. Start Ollama first. Voice setup downloads the models into the ignored local cache. The voice commands use the project virtual environment.
-
-```powershell
-.\scripts\setup-voice.ps1 -Python "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe"
-.\.venv\Scripts\python.exe -m tuesday voice-enroll
-.\.venv\Scripts\python.exe -m tuesday voice-ask
-```
-
-For enrollment and questions, press Enter and wait for **Speak now**. Read the full sentence during each enrollment prompt. For questions, say the six displayed digits one at a time, then ask your question in the same recording window. Tuesday verifies the speaker before transcription and checks the code before sending the question to local Ollama. Accepted replies use an installed female Windows SAPI voice. Run `voice-forget` to remove your Windows-user-encrypted profile. Raw recordings are kept in memory for processing.
-
-If enrollment rejects a sample, run `.\.venv\Scripts\python.exe -m tuesday voice-check` to check the capture and get a specific error. Use `.\.venv\Scripts\python.exe -m sounddevice` to list inputs and pass `--device INDEX` to the voice commands to select one. Use the same device for enrollment and questions.
-
-This preview uses English. Speaker matching and the changing code help reject other voices and fixed recordings. Mixed-speaker rejection and resistance to synthetic voices need testing.
-
-### Hands-free wake preview
-
-Keep the local Ollama server running. After enrolling, start the listener from any PowerShell window in the project directory.
+Start Ollama and open PowerShell in the project directory. On a new checkout, run .\scripts\setup-voice.ps1 to install the voice dependencies and local models.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tuesday voice-wake
 ```
 
-Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. Once the wake voice matches your enrollment, Tuesday displays a fresh code in the terminal and reads it aloud. After the tone, repeat the digits and ask your question. Tuesday verifies this recording separately before sending it to the model and returns to wake listening after the turn.
+Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. After the tone, ask your question in English. Tuesday speaks the reply and returns to listening. Anyone near the microphone can use voice conversation while Windows is unlocked. If the keyword detector misses a short utterance, local speech recognition checks for the wake phrase. For a single push-to-talk question, run `voice-ask` and wait for **Speak now**.
 
-Press **M** in the listener window to mute or resume the microphone, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Start the listener with the same `--device` option you used for enrollment, if any. On a checkout missing the wake model, rerun `scripts/setup-voice.ps1`.
+Press **M** in the listener window to mute or resume, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Use `.\.venv\Scripts\python.exe -m sounddevice` to list inputs, and pass `--device INDEX` to select one. Run `voice-check` to check the selected input.
 
-To personalize wake recognition, stop the listener and run `.\.venv\Scripts\python.exe -m tuesday voice-refine`. At each **Speak now** prompt, say **Hey Tuesday** three times with short pauses. The longer recording gives the speaker model more evidence to compare with your existing enrollment. If a sample fails, retry that sample. The three accepted wake embeddings are stored encrypted when you finish. Start `voice-wake` again to try the personalized profile. Running `voice-enroll` again replaces both the general and wake samples.
+For troubleshooting, start `voice-wake --diagnostics`, reproduce the issue, and press **Ctrl+C**. Share the `logs/voice-wake-*.jsonl` file named in the terminal. It contains audio levels, detection results, and timing. It omits audio, transcripts, replies, verification codes, and voice embeddings. Logging is off by default.
 
-For voice questions, read the digits and continue directly into your question. Once enough speech is captured, about 1.1 seconds of quiet can end the recording early. Spoken replies use short, plain-language answers. The same speaker and code checks apply before a reply.
+### Optional owner-only mode
 
-If the wake detector misses a short utterance, Tuesday can check it with local speech recognition after it matches your enrolled voice. The backup accepts just **Hey Tuesday**, so pause before you ask anything. Both paths still require the fresh code and a separately verified question.
-
-If wake detection stalls, stop the listener and restart it with `.\.venv\Scripts\python.exe -m tuesday voice-wake --diagnostics`. Reproduce the failure and press **Ctrl+C**. Share the `logs/voice-wake-*.jsonl` file named in the terminal. It includes audio levels, primary and backup detection, verification outcomes, and timing. It omits audio, transcripts, replies, verification codes, and voice embeddings. Logging is off by default.
+Run `voice-enroll` and follow the three prompts to create an encrypted owner profile. Add `--owner-only` to `voice-wake` or `voice-ask` to enable speaker matching and the six-digit code. In this mode, read the digits and continue directly into your question. Run `voice-refine` to collect three wake samples by saying **Hey Tuesday** three times per prompt. Run `voice-forget` to remove the profile.
 
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)

@@ -26,16 +26,16 @@ flowchart LR
 
 The CLI sends a single prompt and returns text. It requests unload after each generation, checks that Ollama is idle before the next generation, and fails closed if telemetry is unavailable. The lease covers Tuesday processes in the same Windows session. It cannot coordinate with other apps using Ollama or the GPU. The first slice uses sampled headroom, so admission cannot guarantee a model fits if conditions change after sampling. [Ollama chat and unload options](https://docs.ollama.com/api/chat) · [Ollama running-model API](https://docs.ollama.com/api/ps)
 
-## Owner-only voice preview
+## Voice preview
 
-`voice-enroll` captures three short samples and stores only unit-normalized speaker embeddings. Windows DPAPI encrypts them for the current account. `voice-ask` checks the active, unlocked desktop and captures up to nine seconds in memory, ending early after enough speech and about 1.1 seconds of quiet.
+`voice-ask` and `voice-wake` default to open voice conversation on an unlocked Windows desktop. They capture audio in memory and end recording early after enough speech and about 1.1 seconds of quiet. Optional `--owner-only` mode uses speaker and code checks. Enrollment stores unit-normalized embeddings encrypted with Windows DPAPI for the current account.
 
 ```text
-Microphone → CAM++ speaker match → local Whisper → fresh code check
+Microphone → optional CAM++ speaker match → local Whisper → optional fresh code check
            → shared local inference path → Windows SAPI speech
 ```
 
-The speaker gate checks the full sample and both halves before transcription. The local transcription must begin with the displayed one-time code. A failed identity or code check ends the request silently. The question goes through the same resource checks and Ollama adapter as the text CLI. Windows lock checks protect capture, inference dispatch and spoken output. The preview threshold is an initial setting. Test it with the enrolled owner, unfamiliar voices, and replay attempts on the target microphone before trusting its accuracy. [CAM++ ONNX release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) · [Whisper tiny.en export](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/tiny.en.html)
+In owner-only mode, the speaker gate checks the full sample and both halves before transcription. The local transcription must begin with the displayed one-time code. A failed identity or code check ends the request silently. Both modes use the same resource checks and Ollama adapter as the text CLI. Windows lock checks protect capture, inference dispatch and spoken output. [CAM++ ONNX release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) · [Whisper tiny.en export](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/tiny.en.html)
 
 | Module | Responsibility |
 | --- | --- |
@@ -45,7 +45,7 @@ The speaker gate checks the full sample and both halves before transcription. Th
 | `tuesday/voice/windows.py` | Desktop state checks and local speech output |
 | `tuesday/voice/wake.py` | Opt-in CPU keyword detection, mute and lock handling, and hands-free turn control |
 
-`voice-wake` runs an English Zipformer keyword spotter on one CPU thread. A matching keyword supplies up to two seconds of in-memory audio to the speaker verifier. If Zipformer misses a short utterance, the backup verifies its speaker first and uses local Whisper to check for “Hey Tuesday.” Optional `voice-refine` checks three wake samples against the general enrollment and adds encrypted wake-specific embeddings. Only a verified wake voice receives a fresh spoken challenge. The wake stream closes before Tuesday speaks, and the subsequent command uses the general speaker references and code checks. Whisper loads when first needed by a verified speaker. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
+`voice-wake` runs an English Zipformer keyword spotter on one CPU thread and uses local Whisper as a backup for short utterances. The default listener loads Whisper at startup and uses the tone to signal the question window. In owner-only mode, the backup checks the speaker before transcription, and a verified wake voice receives a fresh code before the tone. Optional `voice-refine` adds encrypted wake-specific embeddings. Muting or locking closes capture and suppresses spoken output. [Sherpa-ONNX keyword spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)
 
 ## Planned service boundaries
 

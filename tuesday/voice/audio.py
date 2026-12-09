@@ -100,14 +100,16 @@ def capture(
 
 
 class Models:
-    def __init__(self, cache: Path, transcribe: bool = False):
-        speaker = cache / SPEAKER_MODEL
-        if not speaker.is_file():
-            raise RuntimeError("Voice models are missing. Run scripts/setup-voice.ps1.")
-        config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=str(speaker), num_threads=2, provider="cpu"
-        )
-        self.speaker = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+    def __init__(self, cache: Path, transcribe: bool = False, *, speaker_verification: bool = True):
+        self.speaker = None
+        if speaker_verification:
+            speaker = cache / SPEAKER_MODEL
+            if not speaker.is_file():
+                raise RuntimeError("Voice models are missing. Run scripts/setup-voice.ps1.")
+            config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                model=str(speaker), num_threads=2, provider="cpu"
+            )
+            self.speaker = sherpa_onnx.SpeakerEmbeddingExtractor(config)
         self.recognizer = None
         self.cache = cache
         if transcribe:
@@ -127,6 +129,8 @@ class Models:
             )
 
     def embed(self, samples: np.ndarray) -> np.ndarray:
+        if self.speaker is None:
+            raise RuntimeError("The speaker verification model is disabled.")
         stream = self.speaker.create_stream()
         stream.accept_waveform(RATE, samples)
         stream.input_finished()

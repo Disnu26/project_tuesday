@@ -16,7 +16,10 @@ import sounddevice
 from ..core.inference import InferenceError
 from .audio import RATE, Models, RejectedVoice, capture
 from .profile import SAMPLE_COUNT, load_voice_profile, profile_path, save_profile
-from .session import CACHE, DIGITS, MATCH, matches_owner, new_challenge, respond, speaker_similarity
+from .session import (
+    CACHE, DIGITS, MATCH, OPEN_QUESTION_MIN_SECONDS,
+    matches_owner, new_challenge, respond, speaker_similarity,
+)
 from .windows import desktop_unlocked, speak
 
 WAKE_MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -58,7 +61,7 @@ class ShortUtterance:
 
 
 class ListenerControls:
-    def __init__(self, profile: Path, trace=None):
+    def __init__(self, profile: Path | None, trace=None):
         self.profile = profile
         self.trace = trace
         self.muted = False
@@ -79,7 +82,7 @@ class ListenerControls:
         if self.muted:
             self.show("Microphone muted. Press M to resume.", "listener_muted")
             return False
-        if not self.profile.is_file():
+        if self.profile is not None and not self.profile.is_file():
             raise RuntimeError("No owner voice profile. Run voice-enroll first.")
         if not desktop_unlocked():
             self.show("Paused while Windows is locked.", "windows_locked")
@@ -199,18 +202,19 @@ def refine_wake(device: int | None) -> None:
 def verify_wake(candidate, models, enrolled, wake_samples, allowed, trace=None) -> bool:
     if not allowed():
         return False
-    embedding = models.embed(candidate.audio)
-    general_score = speaker_similarity(enrolled, embedding)
-    wake_score = speaker_similarity(wake_samples, embedding) if wake_samples is not None else None
-    owner_matches = general_score >= MATCH or (wake_score is not None and wake_score >= MATCH)
-    if trace is not None:
-        trace(
-            "wake_speaker_check", source=candidate.source, passed=owner_matches,
-            general_score=round(general_score, 3),
-            personalized_score=None if wake_score is None else round(wake_score, 3),
-        )
-    if not owner_matches or not allowed():
-        return False
+    if enrolled is not None:
+        embedding = models.embed(candidate.audio)
+        general_score = speaker_similarity(enrolled, embedding)
+        wake_score = speaker_similarity(wake_samples, embedding) if wake_samples is not None else None
+        owner_matches = general_score >= MATCH or (wake_score is not None and wake_score >= MATCH)
+        if trace is not None:
+            trace(
+                "wake_speaker_check", source=candidate.source, passed=owner_matches,
+                general_score=round(general_score, 3),
+                personalized_score=None if wake_score is None else round(wake_score, 3),
+            )
+        if not owner_matches or not allowed():
+            return False
     if candidate.source == "keyword":
         return True
     if trace is not None:
@@ -224,15 +228,16 @@ def verify_wake(candidate, models, enrolled, wake_samples, allowed, trace=None) 
     return passed and allowed()
 
 
-def run_wake(generate, device: int | None, trace=None) -> None:
-    path = profile_path()
-    if not path.is_file():
+def run_wake(generate, device: int | None, trace=None, *, owner_only: bool = False) -> None:
+    path = profile_path() if owner_only else None
+    if path is not None and not path.is_file():
         raise RuntimeError("No owner voice profile. Run voice-enroll first.")
     detector = WakeDetector(CACHE)
-    models = Models(CACHE)
+    models = Models(CACHE, transcribe=not owner_only, speaker_verification=owner_only)
     controls = ListenerControls(path, trace)
     if trace is not None:
-        trace("models_ready", wake_threshold=WAKE_THRESHOLD, speaker_threshold=MATCH)
+        trace("models_ready", wake_threshold=WAKE_THRESHOLD, owner_only=owner_only,
+              speaker_threshold=MATCH if owner_only else None)
 
     while True:
         if not controls.allowed():
@@ -241,31 +246,36 @@ def run_wake(generate, device: int | None, trace=None) -> None:
         candidate = detector.wait(device, controls, trace)
         if candidate is None or not controls.allowed():
             continue
-        stage = "wake_speaker"
+        stage = "wake_verification"
         try:
-            profile_version = path.stat().st_mtime_ns
-            enrolled, wake_samples = load_voice_profile(path, models.speaker.dim)
+            enrolled = wake_samples = profile_version = None
+            if path is not None:
+                profile_version = path.stat().st_mtime_ns
+                enrolled, wake_samples = load_voice_profile(path, models.speaker.dim)
 
             def turn_allowed() -> bool:
-                return controls.allowed() and path.stat().st_mtime_ns == profile_version
+                return controls.allowed() and (path is None or path.stat().st_mtime_ns == profile_version)
 
             def say(text: str) -> None:
                 speak(text, allowed=turn_allowed)
 
             if not verify_wake(candidate, models, enrolled, wake_samples, turn_allowed, trace):
                 continue
-            challenge = new_challenge()
-            controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
-            spoken_code = ", ".join(DIGIT_WORDS[digit] for digit in challenge)
-            if trace is not None:
-                trace("challenge_started")
-            say(f"After the tone, say {spoken_code}. Then ask your question.")
+            challenge = None
+            if owner_only:
+                challenge = new_challenge()
+                controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
+                spoken_code = ", ".join(DIGIT_WORDS[digit] for digit in challenge)
+                if trace is not None:
+                    trace("challenge_started")
+                say(f"After the tone, say {spoken_code}. Then ask your question.")
             stage = "command_capture"
             if trace is not None:
                 trace("command_capture_started")
             audio = capture(
-                12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120),
-                end_on_silence=True,
+                12 if owner_only else 9, device,
+                minimum_seconds=1.5 if owner_only else OPEN_QUESTION_MIN_SECONDS,
+                allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120), end_on_silence=True,
             )
             if trace is not None:
                 trace("command_capture_finished", audio_s=round(len(audio) / RATE, 3))

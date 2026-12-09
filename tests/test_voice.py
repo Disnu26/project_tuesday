@@ -52,6 +52,36 @@ class RecordingTests(unittest.TestCase):
 
 
 class WakeTests(unittest.TestCase):
+    def test_open_listener_replies_without_enrollment_or_code(self):
+        audio = np.zeros(RATE)
+        generate = Mock(return_value="Local reply.")
+        trace = Mock()
+        with (
+            patch.object(wake, "profile_path") as profile,
+            patch.object(wake, "load_voice_profile") as load,
+            patch.object(wake, "desktop_unlocked", return_value=True),
+            patch.object(wake, "WakeDetector") as detector,
+            patch.object(wake, "Models") as models,
+            patch.object(wake, "capture", return_value=audio),
+            patch.object(wake, "speak") as speak,
+            patch.object(wake, "new_challenge") as challenge,
+            patch("builtins.print"),
+        ):
+            detector.return_value.wait.side_effect = [wake.WakeCandidate(audio, "backup"), KeyboardInterrupt]
+            model = models.return_value
+            model.transcribe.side_effect = ["Hey Tuesday.", "What is VRAM?"]
+            with self.assertRaises(KeyboardInterrupt):
+                wake.run_wake(generate, None, trace)
+        profile.assert_not_called()
+        load.assert_not_called()
+        challenge.assert_not_called()
+        model.embed.assert_not_called()
+        models.assert_called_once_with(wake.CACHE, transcribe=True, speaker_verification=False)
+        generate.assert_called_once_with("What is VRAM?")
+        speak.assert_called_once()
+        self.assertEqual(speak.call_args.args[0], "Local reply.")
+        self.assertNotIn("wake_speaker_check", [call.args[0] for call in trace.call_args_list])
+
     def test_backup_transcribes_only_after_the_owner_passes(self):
         candidate = wake.WakeCandidate(np.zeros(wake.RATE), "backup")
         enrolled = np.array([[1, 0]] * 3)
@@ -225,7 +255,7 @@ class VoiceGateTests(unittest.TestCase):
             patch.object(session, "speak") as speak,
             patch("builtins.input"),
         ):
-            session.listen(generate)
+            session.listen(generate, owner_only=True)
         return model, generate, speak
 
     def test_non_owner_in_second_half_never_reaches_transcription(self):
