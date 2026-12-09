@@ -65,14 +65,18 @@ class WakeDetector:
             num_threads=1, keywords_threshold=0.25, num_trailing_blanks=2,
         )
 
-    def wait(self, device: int | None, controls: ListenerControls) -> np.ndarray | None:
+    def wait(
+        self, device: int | None, controls: ListenerControls, *, timeout: float | None = None,
+        message: str = 'Listening for "Hey Tuesday". M mutes. Ctrl+C stops.',
+    ) -> np.ndarray | None:
         stream = self.spotter.create_stream()
         recent = deque(maxlen=20)
         with sounddevice.InputStream(
             device=device, samplerate=RATE, channels=1, dtype="float32"
         ) as microphone:
-            controls.show('Listening for "Hey Tuesday". M mutes. Ctrl+C stops.')
-            while controls.allowed():
+            controls.show(message)
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while controls.allowed() and (deadline is None or time.monotonic() < deadline):
                 block, dropped = microphone.read(BLOCK_SIZE)
                 if not controls.allowed():
                     return None
@@ -103,18 +107,29 @@ def refine_wake(device: int | None) -> None:
     models = Models(CACHE)
     enrolled, _ = load_voice_profile(path, models.speaker.dim)
     detector = WakeDetector(CACHE)
+    controls = ListenerControls(path)
     samples = []
-    for index in range(SAMPLE_COUNT):
-        input(f'Sample {index + 1}/{SAMPLE_COUNT}. Press Enter, then say "Hey Tuesday" at Speak now.\n')
-        audio = capture(4, device, minimum_seconds=0.35, end_on_silence=True)
-        stream = detector.spotter.create_stream()
-        padded = np.pad(audio.astype(np.float32, copy=False), (0, RATE // 2))
-        if not detector.detect(stream, padded):
-            raise RuntimeError('The wake phrase was unclear. Try again and say "Hey Tuesday" once.')
-        embedding = models.embed(audio)
+    while len(samples) < SAMPLE_COUNT:
+        number = len(samples) + 1
+        input(f"Sample {number}/{SAMPLE_COUNT}. Press Enter and wait for 'Speak now'.\n")
+        if not desktop_unlocked() or path.stat().st_mtime_ns != profile_version:
+            raise RuntimeError("The Windows session or enrollment changed. Run voice-refine again.")
+        audio = detector.wait(
+            device, controls, timeout=8, message='Speak now. Say "Hey Tuesday" as you normally do.',
+        )
+        if audio is None:
+            controls.show("No wake phrase detected. Try this sample again or press Ctrl+C to stop.")
+            continue
+        try:
+            embedding = models.embed(audio)
+        except RejectedVoice:
+            controls.show("The sample was too short for a voice match. Try this sample again.")
+            continue
         if not matches_owner(enrolled, embedding):
-            raise RuntimeError("The wake sample did not match your enrolled voice.")
+            controls.show("Wake phrase detected, but the voice did not match. Try this sample again.")
+            continue
         samples.append(embedding)
+        controls.show(f"Sample {number}/{SAMPLE_COUNT} accepted.")
     if not desktop_unlocked() or path.stat().st_mtime_ns != profile_version:
         raise RuntimeError("The Windows session or enrollment changed. Run voice-refine again.")
     save_profile(path, enrolled, np.stack(samples))

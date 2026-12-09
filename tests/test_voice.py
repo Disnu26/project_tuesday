@@ -48,6 +48,36 @@ class RecordingTests(unittest.TestCase):
 
 
 class WakeTests(unittest.TestCase):
+    def test_refinement_retries_a_missed_phrase_and_preserves_accepted_samples(self):
+        enrolled = np.array([[1, 0]] * 3)
+        path = Mock()
+        path.is_file.return_value = True
+        path.stat.return_value.st_mtime_ns = 10
+        first, second, third = (np.full(3, value) for value in (1, 2, 3))
+        with (
+            patch.object(wake, "profile_path", return_value=path),
+            patch.object(wake, "load_voice_profile", return_value=(enrolled, None)),
+            patch.object(wake, "save_profile") as save,
+            patch.object(wake, "desktop_unlocked", return_value=True),
+            patch.object(wake, "Models") as models,
+            patch.object(wake, "WakeDetector") as detector,
+            patch("builtins.input") as prompt,
+            patch("builtins.print"),
+        ):
+            detector.return_value.wait.side_effect = [first, None, second, third]
+            models.return_value.embed.return_value = np.array([1, 0])
+            wake.refine_wake(5)
+
+        self.assertEqual(detector.return_value.wait.call_count, 4)
+        self.assertEqual(models.return_value.embed.call_count, 3)
+        for call in detector.return_value.wait.call_args_list:
+            self.assertEqual(call.args[0], 5)
+            self.assertEqual(call.kwargs["timeout"], 8)
+        self.assertEqual(prompt.call_args_list[1], prompt.call_args_list[2])
+        save.assert_called_once()
+        self.assertIs(save.call_args.args[1], enrolled)
+        np.testing.assert_array_equal(save.call_args.args[2], enrolled)
+
     def test_mute_can_be_toggled_without_enabling_a_locked_desktop(self):
         profile = Mock()
         profile.is_file.return_value = True
