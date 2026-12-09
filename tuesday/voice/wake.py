@@ -62,21 +62,17 @@ class WakeDetector:
         self.spotter = sherpa_onnx.KeywordSpotter(
             str(tokens), str(encoder), str(decoder), str(joiner),
             str(Path(__file__).with_name("wake-keywords.txt")),
-            num_threads=1, keywords_threshold=0.25, num_trailing_blanks=2,
+            num_threads=1, keywords_threshold=0.18, num_trailing_blanks=2,
         )
 
-    def wait(
-        self, device: int | None, controls: ListenerControls, *, timeout: float | None = None,
-        message: str = 'Listening for "Hey Tuesday". M mutes. Ctrl+C stops.',
-    ) -> np.ndarray | None:
+    def wait(self, device: int | None, controls: ListenerControls) -> np.ndarray | None:
         stream = self.spotter.create_stream()
         recent = deque(maxlen=20)
         with sounddevice.InputStream(
             device=device, samplerate=RATE, channels=1, dtype="float32"
         ) as microphone:
-            controls.show(message)
-            deadline = None if timeout is None else time.monotonic() + timeout
-            while controls.allowed() and (deadline is None or time.monotonic() < deadline):
+            controls.show('Listening for "Hey Tuesday". M mutes. Ctrl+C stops.')
+            while controls.allowed():
                 block, dropped = microphone.read(BLOCK_SIZE)
                 if not controls.allowed():
                     return None
@@ -106,30 +102,26 @@ def refine_wake(device: int | None) -> None:
     profile_version = path.stat().st_mtime_ns
     models = Models(CACHE)
     enrolled, _ = load_voice_profile(path, models.speaker.dim)
-    detector = WakeDetector(CACHE)
-    controls = ListenerControls(path)
     samples = []
     while len(samples) < SAMPLE_COUNT:
         number = len(samples) + 1
-        input(f"Sample {number}/{SAMPLE_COUNT}. Press Enter and wait for 'Speak now'.\n")
+        input(
+            f"Sample {number}/{SAMPLE_COUNT}. Press Enter and wait for 'Speak now'. "
+            'Say "Hey Tuesday" three times with short pauses.\n'
+        )
         if not desktop_unlocked() or path.stat().st_mtime_ns != profile_version:
             raise RuntimeError("The Windows session or enrollment changed. Run voice-refine again.")
-        audio = detector.wait(
-            device, controls, timeout=8, message='Speak now. Say "Hey Tuesday" as you normally do.',
-        )
-        if audio is None:
-            controls.show("No wake phrase detected. Try this sample again or press Ctrl+C to stop.")
-            continue
         try:
+            audio = capture(7, device, minimum_seconds=1.2, end_on_silence=True)
             embedding = models.embed(audio)
-        except RejectedVoice:
-            controls.show("The sample was too short for a voice match. Try this sample again.")
+        except RejectedVoice as error:
+            print(f"{error or 'The speaker model could not use this recording.'} Retry this sample.", flush=True)
             continue
         if not matches_owner(enrolled, embedding):
-            controls.show("Wake phrase detected, but the voice did not match. Try this sample again.")
+            print("The sample did not match your enrolled voice. Retry this sample.", flush=True)
             continue
         samples.append(embedding)
-        controls.show(f"Sample {number}/{SAMPLE_COUNT} accepted.")
+        print(f"Sample {number}/{SAMPLE_COUNT} accepted.", flush=True)
     if not desktop_unlocked() or path.stat().st_mtime_ns != profile_version:
         raise RuntimeError("The Windows session or enrollment changed. Run voice-refine again.")
     save_profile(path, enrolled, np.stack(samples))
@@ -161,8 +153,11 @@ def run_wake(generate, device: int | None) -> None:
             def say(text: str) -> None:
                 speak(text, allowed=turn_allowed)
 
-            references = enrolled if wake_samples is None else wake_samples
-            if not matches_owner(references, models.embed(wake_audio)) or not turn_allowed():
+            embedding = models.embed(wake_audio)
+            owner_matches = matches_owner(enrolled, embedding) or (
+                wake_samples is not None and matches_owner(wake_samples, embedding)
+            )
+            if not owner_matches or not turn_allowed():
                 continue
             challenge = new_challenge()
             controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")

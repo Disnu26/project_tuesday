@@ -48,7 +48,7 @@ class RecordingTests(unittest.TestCase):
 
 
 class WakeTests(unittest.TestCase):
-    def test_refinement_retries_a_missed_phrase_and_preserves_accepted_samples(self):
+    def test_refinement_retries_unusable_audio_and_preserves_accepted_samples(self):
         enrolled = np.array([[1, 0]] * 3)
         path = Mock()
         path.is_file.return_value = True
@@ -60,19 +60,19 @@ class WakeTests(unittest.TestCase):
             patch.object(wake, "save_profile") as save,
             patch.object(wake, "desktop_unlocked", return_value=True),
             patch.object(wake, "Models") as models,
-            patch.object(wake, "WakeDetector") as detector,
+            patch.object(wake, "capture") as capture,
             patch("builtins.input") as prompt,
             patch("builtins.print"),
         ):
-            detector.return_value.wait.side_effect = [first, None, second, third]
+            capture.side_effect = [first, RejectedVoice("No audio"), second, third]
             models.return_value.embed.return_value = np.array([1, 0])
             wake.refine_wake(5)
 
-        self.assertEqual(detector.return_value.wait.call_count, 4)
+        self.assertEqual(capture.call_count, 4)
         self.assertEqual(models.return_value.embed.call_count, 3)
-        for call in detector.return_value.wait.call_args_list:
-            self.assertEqual(call.args[0], 5)
-            self.assertEqual(call.kwargs["timeout"], 8)
+        for call in capture.call_args_list:
+            self.assertEqual(call.args, (7, 5))
+            self.assertTrue(call.kwargs["end_on_silence"])
         self.assertEqual(prompt.call_args_list[1], prompt.call_args_list[2])
         save.assert_called_once()
         self.assertIs(save.call_args.args[1], enrolled)
