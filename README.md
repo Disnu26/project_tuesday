@@ -61,7 +61,7 @@ Keep the local Ollama server running. After enrolling, start the listener from a
 .\.venv\Scripts\python.exe -m tuesday voice-wake
 ```
 
-Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. Once the wake voice matches your enrollment, Tuesday reads a fresh code. After the tone, repeat the digits and ask your question. Tuesday verifies this recording separately before sending it to the model and returns to wake listening after the turn.
+Wait for **Listening for "Hey Tuesday"**, say **Hey Tuesday**, and pause. Once the wake voice matches your enrollment, Tuesday displays a fresh code in the terminal and reads it aloud. After the tone, repeat the digits and ask your question. Tuesday verifies this recording separately before sending it to the model and returns to wake listening after the turn.
 
 Press **M** in the listener window to mute or resume the microphone, or **Ctrl+C** to stop. The listener pauses while Windows is locked and resumes after you unlock. It can listen while the display is off if Windows stays awake. Start the listener with the same `--device` option you used for enrollment, if any. On a checkout missing the wake model, rerun `scripts/setup-voice.ps1`.
 

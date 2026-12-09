@@ -123,7 +123,7 @@ def run_wake(generate, device: int | None) -> None:
             if not matches_owner(models, enrolled, wake_audio) or not turn_allowed():
                 continue
             challenge = new_challenge()
-            controls.show("Voice verified. Waiting for the code and question.")
+            controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")
             say(f"After the tone, say {', '.join(challenge)}, then ask your question.")
             audio = capture(12, device, allowed=turn_allowed, on_ready=lambda: winsound.Beep(900, 120))
             respond(audio, challenge, models, enrolled, generate, say, turn_allowed)
