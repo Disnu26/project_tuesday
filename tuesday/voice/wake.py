@@ -1,10 +1,12 @@
 """Opt-in streaming wake-word detection for an unlocked Windows desktop."""
 
 import msvcrt
+import re
 import sys
 import time
 import winsound
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,37 @@ CHECK_INTERVAL = 0.1
 BLOCK_SIZE = int(RATE * CHECK_INTERVAL)
 WAKE_THRESHOLD = 0.18
 DIGIT_WORDS = {digit: word for word, digit in DIGITS.items()}
+
+
+@dataclass(frozen=True)
+class WakeCandidate:
+    audio: np.ndarray
+    source: str
+
+
+class ShortUtterance:
+    """Collect a short sound span for the owner-gated backup check."""
+
+    def __init__(self):
+        self.recent = deque(maxlen=30)
+        self.length = self.quiet = self.voiced = 0
+
+    def push(self, block: np.ndarray, rms: float) -> np.ndarray | None:
+        self.recent.append(block)
+        if rms >= 0.006:
+            self.length += 1
+            self.voiced += 1
+            self.quiet = 0
+        elif self.length:
+            self.length += 1
+            self.quiet += 1
+            if self.quiet == 5:
+                length = self.length
+                eligible = self.voiced >= 3 and length - self.quiet <= 23
+                self.length = self.quiet = self.voiced = 0
+                if eligible:
+                    return np.concatenate(list(self.recent)[-(length + 2):])
+        return None
 
 
 class ListenerControls:
@@ -70,9 +103,10 @@ class WakeDetector:
             num_threads=1, keywords_threshold=WAKE_THRESHOLD, num_trailing_blanks=2,
         )
 
-    def wait(self, device: int | None, controls: ListenerControls, trace=None) -> np.ndarray | None:
+    def wait(self, device: int | None, controls: ListenerControls, trace=None) -> WakeCandidate | None:
         stream = self.spotter.create_stream()
         recent = deque(maxlen=20)
+        short_speech = ShortUtterance()
         blocks = dropped_blocks = invalid_blocks = 0
         peak = max_rms = 0.0
         with sounddevice.InputStream(
@@ -86,13 +120,14 @@ class WakeDetector:
                 if not controls.allowed():
                     return None
                 valid = np.isfinite(block).all()
+                rms = float(np.sqrt(np.mean(block ** 2))) if valid else 0.0
                 if trace is not None:
                     blocks += 1
                     dropped_blocks += int(dropped)
                     invalid_blocks += int(not valid)
                     if valid:
                         peak = max(peak, float(np.max(np.abs(block))))
-                        max_rms = max(max_rms, float(np.sqrt(np.mean(block ** 2))))
+                        max_rms = max(max_rms, rms)
                     if blocks == 20:
                         trace(
                             "wake_input_signal", window_s=2, peak=round(peak, 5),
@@ -104,13 +139,19 @@ class WakeDetector:
                 if dropped or not valid:
                     stream = self.spotter.create_stream()
                     recent.clear()
+                    short_speech = ShortUtterance()
                     continue
                 audio = block[:, 0].copy()
                 recent.append(audio)
                 if self.detect(stream, audio):
                     if trace is not None:
-                        trace("wake_phrase_detected", buffered_s=round(len(recent) * CHECK_INTERVAL, 2))
-                    return np.concatenate(recent)
+                        trace("wake_phrase_detected", source="keyword", buffered_s=round(len(recent) * CHECK_INTERVAL, 2))
+                    return WakeCandidate(np.concatenate(recent), "keyword")
+                candidate = short_speech.push(audio, rms)
+                if candidate is not None:
+                    if trace is not None:
+                        trace("backup_candidate", audio_s=round(len(candidate) / RATE, 3))
+                    return WakeCandidate(candidate, "backup")
         return None
 
     def detect(self, stream, samples: np.ndarray) -> bool:
@@ -155,6 +196,34 @@ def refine_wake(device: int | None) -> None:
     print("Personalized wake samples saved. Your voice enrollment is still active.")
 
 
+def verify_wake(candidate, models, enrolled, wake_samples, allowed, trace=None) -> bool:
+    if not allowed():
+        return False
+    embedding = models.embed(candidate.audio)
+    general_score = speaker_similarity(enrolled, embedding)
+    wake_score = speaker_similarity(wake_samples, embedding) if wake_samples is not None else None
+    owner_matches = general_score >= MATCH or (wake_score is not None and wake_score >= MATCH)
+    if trace is not None:
+        trace(
+            "wake_speaker_check", source=candidate.source, passed=owner_matches,
+            general_score=round(general_score, 3),
+            personalized_score=None if wake_score is None else round(wake_score, 3),
+        )
+    if not owner_matches or not allowed():
+        return False
+    if candidate.source == "keyword":
+        return True
+    if trace is not None:
+        trace("backup_phrase_check_started")
+    recognized = models.transcribe(candidate.audio)
+    passed = re.findall(r"[a-z]+", recognized.casefold()) == ["hey", "tuesday"]
+    if trace is not None:
+        trace("backup_phrase_check_finished", passed=passed)
+        if passed:
+            trace("wake_phrase_detected", source="backup")
+    return passed and allowed()
+
+
 def run_wake(generate, device: int | None, trace=None) -> None:
     path = profile_path()
     if not path.is_file():
@@ -169,8 +238,8 @@ def run_wake(generate, device: int | None, trace=None) -> None:
         if not controls.allowed():
             time.sleep(CHECK_INTERVAL)
             continue
-        wake_audio = detector.wait(device, controls, trace)
-        if wake_audio is None or not controls.allowed():
+        candidate = detector.wait(device, controls, trace)
+        if candidate is None or not controls.allowed():
             continue
         stage = "wake_speaker"
         try:
@@ -183,18 +252,7 @@ def run_wake(generate, device: int | None, trace=None) -> None:
             def say(text: str) -> None:
                 speak(text, allowed=turn_allowed)
 
-            embedding = models.embed(wake_audio)
-            general_score = speaker_similarity(enrolled, embedding)
-            wake_score = (
-                speaker_similarity(wake_samples, embedding) if wake_samples is not None else None
-            )
-            owner_matches = general_score >= MATCH or (wake_score is not None and wake_score >= MATCH)
-            if trace is not None:
-                trace(
-                    "wake_speaker_check", passed=owner_matches, general_score=round(general_score, 3),
-                    personalized_score=None if wake_score is None else round(wake_score, 3),
-                )
-            if not owner_matches or not turn_allowed():
+            if not verify_wake(candidate, models, enrolled, wake_samples, turn_allowed, trace):
                 continue
             challenge = new_challenge()
             controls.show(f"Verification code: {' '.join(challenge)}. Wait for the tone before speaking.")

@@ -52,6 +52,42 @@ class RecordingTests(unittest.TestCase):
 
 
 class WakeTests(unittest.TestCase):
+    def test_backup_transcribes_only_after_the_owner_passes(self):
+        candidate = wake.WakeCandidate(np.zeros(wake.RATE), "backup")
+        enrolled = np.array([[1, 0]] * 3)
+        models = Mock()
+        models.embed.return_value = np.array([0, 1])
+        self.assertFalse(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
+        models.transcribe.assert_not_called()
+
+        models.embed.return_value = np.array([1, 0])
+        models.transcribe.return_value = "Hey, Tuesday."
+        self.assertTrue(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
+        models.transcribe.return_value = "I have a meeting on Tuesday."
+        self.assertFalse(wake.verify_wake(candidate, models, enrolled, None, lambda: True))
+
+    def test_backup_uses_a_short_sound_span_after_keyword_miss(self):
+        detector = wake.WakeDetector.__new__(wake.WakeDetector)
+        detector.spotter = Mock()
+        detector.detect = Mock(return_value=False)
+        controls = Mock()
+        controls.allowed.return_value = True
+        quiet = np.zeros((wake.BLOCK_SIZE, 1), dtype=np.float32)
+        sound = np.full_like(quiet, 0.04)
+        with patch.object(wake.sounddevice, "InputStream") as stream:
+            microphone = stream.return_value.__enter__.return_value
+            microphone.read.side_effect = [
+                (block, False) for block in [quiet] * 3 + [sound] * 8 + [quiet] * 5
+            ]
+            candidate = detector.wait(None, controls)
+        self.assertEqual(candidate.source, "backup")
+        self.assertEqual(np.count_nonzero(candidate.audio), 8 * wake.BLOCK_SIZE)
+
+    def test_backup_discards_an_uninterrupted_long_sound(self):
+        collector = wake.ShortUtterance()
+        for rms in [0.04] * 30 + [0.0] * 8:
+            self.assertIsNone(collector.push(np.full(wake.BLOCK_SIZE, rms), rms))
+
     def test_diagnostics_reports_input_levels_and_wake_detection(self):
         detector = wake.WakeDetector.__new__(wake.WakeDetector)
         detector.spotter = Mock()

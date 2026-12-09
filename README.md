@@ -69,7 +69,9 @@ To personalize wake recognition, stop the listener and run `.\.venv\Scripts\pyth
 
 For voice questions, read the digits and continue directly into your question. Once enough speech is captured, about 1.1 seconds of quiet can end the recording early. Spoken replies use short, plain-language answers. The same speaker and code checks apply before a reply.
 
-If wake detection stalls, stop the listener and restart it with `.\.venv\Scripts\python.exe -m tuesday voice-wake --diagnostics`. Reproduce the failure and press **Ctrl+C**. Share the `logs/voice-wake-*.jsonl` file named in the terminal. It includes audio levels, detection and verification outcomes, and timing. It omits audio, transcripts, replies, verification codes, and voice embeddings. Logging is off by default.
+If the wake detector misses a short utterance, Tuesday can check it with local speech recognition after it matches your enrolled voice. The backup accepts just **Hey Tuesday**, so pause before you ask anything. Both paths still require the fresh code and a separately verified question.
+
+If wake detection stalls, stop the listener and restart it with `.\.venv\Scripts\python.exe -m tuesday voice-wake --diagnostics`. Reproduce the failure and press **Ctrl+C**. Share the `logs/voice-wake-*.jsonl` file named in the terminal. It includes audio levels, primary and backup detection, verification outcomes, and timing. It omits audio, transcripts, replies, verification codes, and voice embeddings. Logging is off by default.
 
 - [Technical architecture](docs/ARCHITECTURE.md)
 - [Product and local AI specification](docs/PROJECT_TUESDAY_LOCAL_AI_SPEC.md)
